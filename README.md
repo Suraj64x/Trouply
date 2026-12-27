@@ -15,14 +15,14 @@
 
 ## ✨ What it does
 
-| | |
-|---|---|
-| 🍪 **Keeps profiles apart** | Cookies, logins, tabs and history never mix. |
-| 🧬 **A device for each one** | Graphics card, cores and memory differ per profile, and stay the same at every start. |
-| 🌍 **Follows the proxy** | Timezone, language, location, DNS and WebRTC match the proxy's address. |
-| 🔒 **No proxy, no traffic** | If the proxy fails, nothing goes out over your own connection. |
-| ✅ **Checks itself** | One click shows whether a profile leaks your real address. |
-| 📁 **Stays tidy** | Folders, tags, notes, templates, bulk actions, and a trash you can restore from. |
+<table>
+<tr><td nowrap>🍪 <b>Keeps profiles apart</b></td><td>Cookies, logins, tabs and history never mix.</td></tr>
+<tr><td nowrap>🧬 <b>A device for each one</b></td><td>Graphics card, cores and memory differ per profile, and stay the same at every start.</td></tr>
+<tr><td nowrap>🌍 <b>Follows the proxy</b></td><td>Timezone, language, location, DNS and WebRTC match the proxy's address.</td></tr>
+<tr><td nowrap>🔒 <b>No proxy, no traffic</b></td><td>If the proxy fails, nothing goes out over your own connection.</td></tr>
+<tr><td nowrap>✅ <b>Checks itself</b></td><td>One click shows whether a profile leaks your real address.</td></tr>
+<tr><td nowrap>📁 <b>Stays tidy</b></td><td>Folders, tags, notes, templates, bulk actions, and a trash you can restore from.</td></tr>
+</table>
 
 ## 🎬 See it move
 

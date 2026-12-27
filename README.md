@@ -3,10 +3,10 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Suraj64x/Trouply/releases/latest"><img src="https://img.shields.io/github/v/release/Suraj64x/Trouply?style=for-the-badge&label=Download&color=FF5B4A&labelColor=1B1C1F" alt="Download the latest release"></a>
-  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-3A3C42?style=for-the-badge&labelColor=1B1C1F" alt="Windows 10 and 11">
-  <img src="https://img.shields.io/badge/Chromium-159-3A3C42?style=for-the-badge&labelColor=1B1C1F" alt="Chromium 159">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0-3A3C42?style=for-the-badge&labelColor=1B1C1F" alt="AGPL-3.0 license"></a>
+  <a href="https://github.com/Suraj64x/Trouply/releases/latest"><img src="docs/images/badges/download.svg" alt="Download the latest release"></a>
+  <img src="docs/images/badges/windows.svg" alt="Windows 10 and 11">
+  <img src="docs/images/badges/chromium.svg" alt="Chromium 159">
+  <a href="LICENSE"><img src="docs/images/badges/license.svg" alt="AGPL-3.0 license"></a>
 </p>
 
 <p align="center"><b>🎭 Many browsers, one calm window.</b><br>Every profile gets its own cookies, its own proxy and its own device. It all runs on your PC.</p>

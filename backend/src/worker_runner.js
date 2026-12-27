@@ -3,6 +3,7 @@ const fs = require("fs");
 const { spawn } = require("child_process");
 const EventEmitter = require("events");
 const { startTunnel, fetchVia } = require("./tunnel");
+const { appDataDir } = require("./fsutil");
 
 // Point to root directory (two levels up from backend/src)
 const ROOT = path.resolve(__dirname, "..", "..");
@@ -155,7 +156,6 @@ const ENGINES = {
 
 const IANA = /^[A-Za-z]+(?:\/[A-Za-z0-9_+-]+)+$/;
 
-const ICON_DIR = path.join(process.env.LOCALAPPDATA || require("os").tmpdir(), "SessionManagerPro", "icons");
 const iconJobs = new Set();
 let darkTaskbar = null;
 
@@ -179,10 +179,11 @@ function threadIcon(n) {
       darkTaskbar = false;
     }
   }
-  const file = path.join(ICON_DIR, `stealth-${darkTaskbar ? "dark" : "light"}-${n}.ico`);
+  const dir = path.join(appDataDir(), "icons");
+  const file = path.join(dir, `stealth-${darkTaskbar ? "dark" : "light"}-${n}.ico`);
   if (!fs.existsSync(file) && !iconJobs.has(file)) {
     iconJobs.add(file);
-    fs.mkdirSync(ICON_DIR, { recursive: true });
+    fs.mkdirSync(dir, { recursive: true });
     const args = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", path.join(__dirname, "thread_icon.ps1"), "-Number", String(n), "-Out", file];
     if (darkTaskbar) args.push("-Dark");
     require("child_process").execFile("powershell.exe", args, { windowsHide: true, timeout: 30000 }, () => iconJobs.delete(file));
@@ -254,7 +255,7 @@ function spawnWorker(record, opts, engine, browser, tunnel, geo) {
   return new Promise((resolve, reject) => {
     const pythonExe = findPythonExe();
     if (!pythonExe) {
-      return reject(new Error(`Python runtime missing — expected ${RUNTIME_PYTHON} (reinstall SessionManagerPro)`));
+      return reject(new Error(`Python runtime missing — expected ${RUNTIME_PYTHON} (reinstall Trouply)`));
     }
     const seed = record.seed || deriveSeed(record.id);
 

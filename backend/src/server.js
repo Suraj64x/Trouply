@@ -596,7 +596,7 @@ app.post("/api/app/quit", (req, res) => {
   res.json({ ok: true });
   if (quitting) return;
   quitting = true;
-  orchestrator.log("warn", "SESSION", "Quitting SessionManagerPro — closing all browsers");
+  orchestrator.log("warn", "SESSION", "Quitting Trouply — closing all browsers");
   // Tell open panels first, so the dashboard window closes too (e.g. on a tray Quit).
   broadcast("quit", {});
   setImmediate(async () => {
@@ -886,9 +886,9 @@ if (fs.existsSync(FRONTEND_DIST)) {
   app.get("/", (req, res) => {
     res.send(`
       <html>
-        <head><title>SessionManagerPro Backend</title></head>
+        <head><title>Trouply Backend</title></head>
         <body style="font-family:sans-serif;background:#0b0f19;color:#fff;padding:40px;text-align:center;">
-          <h1 style="color:#06b6d4;">SessionManagerPro API Server Active</h1>
+          <h1 style="color:#06b6d4;">Trouply API Server Active</h1>
           <p>Frontend UI is running or compiling. Access Vite dev server or run <code>npm run build</code>.</p>
           <p><a href="/api/stats" style="color:#38bdf8;">View API Stats</a> | <a href="/api/sessions" style="color:#38bdf8;">View Sessions</a></p>
         </body>
@@ -922,7 +922,7 @@ function openTerminalLogger() {
       const { spawn } = require("child_process");
       spawn(
         "cmd.exe",
-        ["/c", "start", "SessionManagerPro — Live Console", process.execPath, loggerScript],
+        ["/c", "start", "Trouply — Live Console", process.execPath, loggerScript],
         {
           detached: true,
           stdio: "ignore",
@@ -947,7 +947,7 @@ function openTerminalLogger() {
       const { spawn } = require("child_process");
       spawn(
         "xterm",
-        ["-title", "SessionManagerPro — Live Console", "-e", process.execPath, loggerScript],
+        ["-title", "Trouply — Live Console", "-e", process.execPath, loggerScript],
         { detached: true, stdio: "ignore" }
       ).on("error", () => {}).unref();
       return true;
@@ -980,7 +980,7 @@ function startServer() {
 
   server.on("error", (err) => {
     if (err.code === "EADDRINUSE") {
-      console.log(`\n  SessionManagerPro is already running at http://127.0.0.1:${PORT}\n`);
+      console.log(`\n  Trouply is already running at http://127.0.0.1:${PORT}\n`);
       openBrowser(`http://127.0.0.1:${PORT}`);
       process.exit(0);
     }
@@ -989,7 +989,7 @@ function startServer() {
 
   server.listen(PORT, HOST, () => {
     console.log(`\n  ======================================================`);
-    console.log(`    SessionManagerPro Professional GUI Panel`);
+    console.log(`    Trouply Professional GUI Panel`);
     console.log(`    Server running at: http://${HOST}:${PORT}`);
     console.log(`    WebSocket stream: ws://127.0.0.1:${PORT}/ws`);
     console.log(`  ======================================================\n`);

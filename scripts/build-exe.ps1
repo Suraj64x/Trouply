@@ -11,17 +11,17 @@ if (-not (Test-Path $csc)) {
 }
 
 $rootDir = Resolve-Path (Join-Path $PSScriptRoot "..")
-$sourceFile = Join-Path $rootDir "launcher\SessionManagerPro.cs"
-$outputExe = Join-Path $rootDir "SessionManagerPro.exe"
-$icon = Join-Path $rootDir "assets\SessionManagerPro.ico"
+$sourceFile = Join-Path $rootDir "launcher\Trouply.cs"
+$outputExe = Join-Path $rootDir "Trouply.exe"
+$icon = Join-Path $rootDir "assets\Trouply.ico"
 # Compiled beside the target first: a failed build must never leave a broken exe behind.
-$tempExe = Join-Path $rootDir "SessionManagerPro.new.exe"
+$tempExe = Join-Path $rootDir "Trouply.new.exe"
 
 # A running copy locks the exe; overwriting would fail half-way.
-$running = Get-Process -Name SessionManagerPro -ErrorAction SilentlyContinue |
+$running = Get-Process -Name Trouply -ErrorAction SilentlyContinue |
     Where-Object { $_.Path -and ((Resolve-Path $_.Path).Path -eq $outputExe.ToString()) }
 if ($running) {
-    Write-Error "SessionManagerPro.exe is running (PID $($running.Id -join ', ')). Quit it from the tray first."
+    Write-Error "Trouply.exe is running (PID $($running.Id -join ', ')). Quit it from the tray first."
     exit 1
 }
 
@@ -40,7 +40,7 @@ foreach ($f in @($wvCore, $wvForms, $wvLoader)) {
 
 Write-Host "Compiling native Windows launcher: $outputExe"
 # The icon is both the exe's own (Explorer, taskbar) and an embedded resource for the tray.
-& $csc /nologo /target:winexe /optimize+ /platform:anycpu /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.dll "/reference:$wvCore" "/reference:$wvForms" "/win32icon:$icon" "/resource:$icon,SessionManagerPro.ico" "/out:$tempExe" "$sourceFile"
+& $csc /nologo /target:winexe /optimize+ /platform:anycpu /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.dll "/reference:$wvCore" "/reference:$wvForms" "/win32icon:$icon" "/resource:$icon,Trouply.ico" "/out:$tempExe" "$sourceFile"
 
 # Judge by the compiler's exit code, not by a file that may be left from an earlier build.
 if ($LASTEXITCODE -ne 0) {
@@ -52,4 +52,4 @@ Move-Item $tempExe $outputExe -Force
 # The exe loads these from its own folder (the x64 loader: the launcher runs as a 64-bit process).
 Copy-Item $wvCore, $wvForms, $wvLoader $rootDir -Force
 $size = (Get-Item $outputExe).Length
-Write-Host "SUCCESS: SessionManagerPro.exe built ($size bytes)" -ForegroundColor Green
+Write-Host "SUCCESS: Trouply.exe built ($size bytes)" -ForegroundColor Green

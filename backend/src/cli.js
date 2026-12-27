@@ -56,7 +56,7 @@ function notice(msg, color = mint) {
 
 function banner() {
   console.log();
-  console.log(`  ${mint.bold("Session Manager Pro")}  ${mute(`v${require("../package.json").version}`)}`);
+  console.log(`  ${mint.bold("Trouply")}  ${mute(`v${require("../package.json").version}`)}`);
   console.log(
     `  ${dim("Names:")} ${ink(parseCsvAccounts().length)}   ${dim("Saved:")} ${ink(listSessions().length)}   ${dim("Live:")} ${mint(`${live.size}/${threadLimit}`)}   ${dim("Queued:")} ${ink(queue.length)}`
   );

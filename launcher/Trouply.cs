@@ -13,7 +13,7 @@ using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
-namespace SessionManagerProLauncher
+namespace TrouplyLauncher
 {
     static class Program
     {
@@ -29,9 +29,9 @@ namespace SessionManagerProLauncher
         private const int SERVER_PORT = 47301;
         private const string SERVER_URL = "http://127.0.0.1:47301";
         // One copy per Windows session. "Local\" scopes it to the signed-in user.
-        private const string INSTANCE_MUTEX = "Local\\SessionManagerPro.SingleInstance";
+        private const string INSTANCE_MUTEX = "Local\\Trouply.SingleInstance";
         // A second launch sets this to ask the running copy to open its dashboard window.
-        private const string SHOW_EVENT = "Local\\SessionManagerPro.Show";
+        private const string SHOW_EVENT = "Local\\Trouply.Show";
 
         [DllImport("user32.dll")] private static extern bool SetProcessDpiAwarenessContext(IntPtr value);
         [DllImport("user32.dll")] private static extern bool AllowSetForegroundWindow(int processId);
@@ -73,6 +73,18 @@ namespace SessionManagerProLauncher
             catch { }
         }
 
+        /// <summary>%LOCALAPPDATA%\Trouply. The app was called SessionManagerPro before: its folder (downloaded
+        /// browsers, our window) moves over once. While something in it is open the old one stays in use, as
+        /// appDataDir() in backend/src/fsutil.js does too.</summary>
+        private static string AppDataDir()
+        {
+            string root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            string dir = Path.Combine(root, "Trouply"), old = Path.Combine(root, "SessionManagerPro");
+            if (Directory.Exists(dir) || !Directory.Exists(old)) return dir;
+            try { Directory.Move(old, dir); return dir; }
+            catch { return old; }
+        }
+
         [STAThread]
         static void Main()
         {
@@ -83,11 +95,6 @@ namespace SessionManagerProLauncher
             Application.SetCompatibleTextRenderingDefault(false);
 
             baseDir = AppDomain.CurrentDomain.BaseDirectory;
-            string appDataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SessionManagerPro");
-            edgeProfileDir = Path.Combine(appDataDir, "edge_profile");
-            webview2Dir = Path.Combine(appDataDir, "webview2");
-            placementFile = Path.Combine(appDataDir, "window.json");
-
             // Single instance. Starting the app again (even while it sits in the tray) just brings
             // the running copy's window up, the way opening any app does.
             bool firstInstance;
@@ -109,6 +116,11 @@ namespace SessionManagerProLauncher
                 return;
             }
 
+            string appDataDir = AppDataDir();
+            edgeProfileDir = Path.Combine(appDataDir, "edge_profile");
+            webview2Dir = Path.Combine(appDataDir, "webview2");
+            placementFile = Path.Combine(appDataDir, "window.json");
+
             try
             {
                 string updatesDir = Path.Combine(baseDir, "updates");
@@ -122,7 +134,7 @@ namespace SessionManagerProLauncher
                 serverLogFile = Path.Combine(updatesDir, "server.log");
 
                 Log("====================================================");
-                Log("Starting SessionManagerPro Desktop Launcher");
+                Log("Starting Trouply Desktop Launcher");
                 Log("Base Directory: " + baseDir);
 
                 // 1. A server may already be running (e.g. started with `npm start`); reuse it, but
@@ -138,7 +150,7 @@ namespace SessionManagerProLauncher
                     {
                         string err = "Could not locate server script at:\n" + serverScript;
                         Log("FATAL: " + err);
-                        MessageBox.Show(err, "SessionManagerPro", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        MessageBox.Show(err, "Trouply", MessageBoxButtons.OK, MessageBoxIcon.Error);
                         return;
                     }
 
@@ -149,10 +161,10 @@ namespace SessionManagerProLauncher
                     {
                         // An installed copy ships its own Node; if that is gone the install is damaged.
                         string err = Directory.Exists(Path.Combine(baseDir, "runtime"))
-                            ? "The bundled Node.js runtime is missing:\n" + Path.Combine(baseDir, "runtime", "node", "node.exe") + "\n\nPlease reinstall SessionManagerPro."
+                            ? "The bundled Node.js runtime is missing:\n" + Path.Combine(baseDir, "runtime", "node", "node.exe") + "\n\nPlease reinstall Trouply."
                             : "Node.js (node.exe) was not found on your system.\nPlease install Node.js (v18+) from https://nodejs.org";
                         Log("FATAL: " + err);
-                        MessageBox.Show(err, "SessionManagerPro — Node Not Found", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                        MessageBox.Show(err, "Trouply — Node Not Found", MessageBoxButtons.OK, MessageBoxIcon.Error);
                         return;
                     }
 
@@ -189,10 +201,10 @@ namespace SessionManagerProLauncher
                         if (serverProcess.HasExited)
                         {
                             string exitErr = isPortOpen
-                                ? "Port " + SERVER_PORT + " is in use by another program.\nClose it, then start SessionManagerPro again."
+                                ? "Port " + SERVER_PORT + " is in use by another program.\nClose it, then start Trouply again."
                                 : "Backend server exited prematurely with code " + serverProcess.ExitCode + ".\nCheck updates/server.log for details.";
                             Log("FATAL: " + exitErr);
-                            MessageBox.Show(exitErr, "SessionManagerPro Server Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                            MessageBox.Show(exitErr, "Trouply Server Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
                             return;
                         }
                         if (IsPortOpen("127.0.0.1", SERVER_PORT, 200) && IsOurServer()) { online = true; break; }
@@ -230,8 +242,8 @@ namespace SessionManagerProLauncher
             {
                 Log("CRITICAL_EXCEPTION: " + ex.ToString());
                 MessageBox.Show(
-                    "Error launching SessionManagerPro:\n" + ex.Message,
-                    "SessionManagerPro Error",
+                    "Error launching Trouply:\n" + ex.Message,
+                    "Trouply Error",
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Error
                 );
@@ -474,12 +486,12 @@ namespace SessionManagerProLauncher
             }
         }
 
-        /// <summary>The app icon (assets/SessionManagerPro.ico, embedded) at the given size.</summary>
+        /// <summary>The app icon (assets/Trouply.ico, embedded) at the given size.</summary>
         private static Icon AppIcon(Size size)
         {
             try
             {
-                using (Stream s = typeof(Program).Assembly.GetManifestResourceStream("SessionManagerPro.ico"))
+                using (Stream s = typeof(Program).Assembly.GetManifestResourceStream("Trouply.ico"))
                     return new Icon(s, size);
             }
             catch
@@ -526,10 +538,10 @@ namespace SessionManagerProLauncher
                     ? (running < 0 ? "Profiles may still be running" : count + (running == 1 ? " is" : " are") + " still running")
                     : "Stop " + (running < 0 ? "every running profile" : running == 1 ? "the running profile" : running == 2 ? "both running profiles" : "all " + running + " running profiles") + " and quit?";
                 string message = offerTray
-                    ? "Keep them running in the background, with SessionManagerPro in the tray, or stop them and quit. Stopping saves each profile's cookies first."
+                    ? "Keep them running in the background, with Trouply in the tray, or stop them and quit. Stopping saves each profile's cookies first."
                     : "Each profile's cookies are saved first.";
 
-                Text = "SessionManagerPro";
+                Text = "Trouply";
                 Font = new Font("Segoe UI", 9f);
                 AutoScaleMode = AutoScaleMode.None;
                 FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -667,7 +679,7 @@ namespace SessionManagerProLauncher
                 _placementFile = placementFile;
                 _onCloseRequested = onCloseRequested;
                 _onFailed = onFailed;
-                Text = "SessionManagerPro";
+                Text = "Trouply";
                 Icon = AppIcon(SystemInformation.IconSize);
                 BackColor = Dark;
                 // Bounds and minimum are computed per monitor in pixels; WinForms must not rescale them.
@@ -1093,16 +1105,16 @@ namespace SessionManagerProLauncher
 
                 _trayIcon = new NotifyIcon();
                 _trayIcon.Icon = AppIcon(SystemInformation.SmallIconSize);
-                _trayIcon.Text = "SessionManagerPro";
+                _trayIcon.Text = "Trouply";
                 _trayIcon.Visible = true;
 
                 ContextMenu menu = new ContextMenu();
-                menu.MenuItems.Add(new MenuItem("Open SessionManagerPro", (s, e) => LaunchWindow()) { DefaultItem = true });
+                menu.MenuItems.Add(new MenuItem("Open Trouply", (s, e) => LaunchWindow()) { DefaultItem = true });
                 menu.MenuItems.Add(new MenuItem("Open in default browser", (s, e) => {
                     try { Process.Start(SERVER_URL); } catch { }
                 }));
                 menu.MenuItems.Add("-");
-                menu.MenuItems.Add(new MenuItem("Quit SessionManagerPro", (s, e) => QuitFromTray()));
+                menu.MenuItems.Add(new MenuItem("Quit Trouply", (s, e) => QuitFromTray()));
                 _trayIcon.ContextMenu = menu;
                 // One click opens the window, like the taskbar button of a running app.
                 _trayIcon.MouseClick += (s, e) => { if (e.Button == MouseButtons.Left) LaunchWindow(); };
@@ -1123,7 +1135,7 @@ namespace SessionManagerProLauncher
                 _poll.Tick += (s, e) => OnPoll();
                 _poll.Start();
 
-                if (_waitingForServer) _trayIcon.Text = "SessionManagerPro — starting…";
+                if (_waitingForServer) _trayIcon.Text = "Trouply — starting…";
                 else LaunchWindow();
             }
 
@@ -1190,7 +1202,7 @@ namespace SessionManagerProLauncher
                 {
                     if (!IsPortOpen("127.0.0.1", SERVER_PORT, 200) || !IsOurServer()) return;
                     _waitingForServer = false;
-                    _trayIcon.Text = "SessionManagerPro";
+                    _trayIcon.Text = "Trouply";
                     Log("Server answered after a slow start; opening the dashboard.");
                     LaunchWindow();
                     return;
@@ -1263,7 +1275,7 @@ namespace SessionManagerProLauncher
                 _toldAboutTray = true;
                 _trayIcon.ShowBalloonTip(
                     4000,
-                    "SessionManagerPro is still running",
+                    "Trouply is still running",
                     "Profiles keep working in the background. Click the tray icon to open it again, or right-click it to quit.",
                     ToolTipIcon.Info);
             }
@@ -1277,8 +1289,8 @@ namespace SessionManagerProLauncher
                 if (code != 0)
                 {
                     MessageBox.Show(
-                        "The SessionManagerPro server stopped unexpectedly (exit code " + code + ").\nSee updates/server.log for details.",
-                        "SessionManagerPro", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                        "The Trouply server stopped unexpectedly (exit code " + code + ").\nSee updates/server.log for details.",
+                        "Trouply", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 }
                 FinishExit();
             }
@@ -1289,7 +1301,7 @@ namespace SessionManagerProLauncher
                 if (_shuttingDown) return;
                 _shuttingDown = true;
                 Log("Quit requested.");
-                _trayIcon.Text = "SessionManagerPro — closing browsers…";
+                _trayIcon.Text = "Trouply — closing browsers…";
                 if (_window != null) _window.Hide();
 
                 // Off the UI thread: saving cookies across many browsers can take tens of seconds,

@@ -150,7 +150,7 @@ export const SchedulesView: React.FC<{
       </header>
       <div className="view">
         <p className="aut-note">
-          <Info size={13} /> Schedules run only while SessionManagerPro is running (tray). Missed times are skipped.
+          <Info size={13} /> Schedules run only while Trouply is running (tray). Missed times are skipped.
         </p>
         {loadError ? (
           <Empty

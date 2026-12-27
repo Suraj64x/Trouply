@@ -247,7 +247,7 @@ def _app_id(profile_id: str) -> str:
     """The profile's AppUserModelID: at most 128 chars, no spaces. The hash of the raw id keeps
     ids that sanitise alike ("a@b.com", "a_b.com") apart."""
     safe = re.sub(r"[^A-Za-z0-9._-]", "_", profile_id)[:90]
-    return f"SessionManagerPro.Profile.{safe}.{hashlib.sha1(profile_id.encode()).hexdigest()[:8]}"
+    return f"Trouply.Profile.{safe}.{hashlib.sha1(profile_id.encode()).hexdigest()[:8]}"
 
 
 def taskbar_identity(profile_id: str, keep_running=lambda: True, icon: Optional[str] = None) -> None:

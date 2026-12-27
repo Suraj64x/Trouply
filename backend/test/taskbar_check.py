@@ -181,7 +181,7 @@ def main():
 
     a, b, long_id = _app_id("qa-taskbar-a@b.com"), _app_id("qa-taskbar-a_b.com"), _app_id("qa " + "x" * 300)
     check("ids that sanitise alike get different AUMIDs", a != b, f"{a} / {b}")
-    shape = re.compile(r"SessionManagerPro\.Profile\.[A-Za-z0-9._-]+\.[0-9a-f]{8}")
+    shape = re.compile(r"Trouply\.Profile\.[A-Za-z0-9._-]+\.[0-9a-f]{8}")
     check("AUMIDs are [A-Za-z0-9._-] only and at most 128 chars (a 300-char id too)",
           all(shape.fullmatch(x) and len(x) <= 128 for x in (a, b, long_id)), f"{len(long_id)} chars")
 

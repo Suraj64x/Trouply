@@ -58,7 +58,7 @@ function probe() {
     return Promise.resolve({
       python: null,
       ready: false,
-      detail: `Python runtime missing — expected ${RUNTIME_PYTHON} (reinstall SessionManagerPro)`,
+      detail: `Python runtime missing — expected ${RUNTIME_PYTHON} (reinstall Trouply)`,
       cacheDir: null,
       versions: VERSIONS,
     });
@@ -116,7 +116,7 @@ function register(app, deps) {
   app.post("/api/engine/fetch", (req, res) => {
     if (fetching) return res.status(409).json({ error: "the engine download is already running" });
     const python = findPythonExe();
-    if (!python) return res.status(500).json({ error: `Python runtime missing — expected ${RUNTIME_PYTHON} (reinstall SessionManagerPro)` });
+    if (!python) return res.status(500).json({ error: `Python runtime missing — expected ${RUNTIME_PYTHON} (reinstall Trouply)` });
 
     // -u so progress lines arrive as they are printed, not when the pipe buffer fills.
     const proc = spawn(python, ["-u", "-E", "-s", "-m", "invisible_playwright", "fetch"], {

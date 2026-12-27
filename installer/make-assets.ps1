@@ -1,6 +1,6 @@
 # Draws the wizard images from the shapes in assets/logo.svg: the large side panel at every
 # DPI size Inno Setup picks from (100% .. 264%) and the small corner face. Output: PNGs beside
-# this script, listed by wildcard in SessionManagerPro.iss. Re-run after changing the logo.
+# this script, listed by wildcard in Trouply.iss. Re-run after changing the logo.
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Drawing
 
@@ -75,12 +75,12 @@ foreach ($s in $large) {
     $size = [float]($w * 0.1)
     do {
         $font = New-Object System.Drawing.Font "Segoe UI Semibold", $size, ([System.Drawing.FontStyle]::Regular), ([System.Drawing.GraphicsUnit]::Pixel)
-        $m = $g.MeasureString("SessionManagerPro", $font)
+        $m = $g.MeasureString("Trouply", $font)
         $size -= 0.5
     } while ($m.Width -gt $w * 0.84)
     $tx = ($w - $m.Width) / 2
     $ty = $cy + $d / 2 + $h * 0.06
-    $g.DrawString("SessionManagerPro", $font, (New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(240, 244, 246, 248))), $tx, $ty)
+    $g.DrawString("Trouply", $font, (New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(240, 244, 246, 248))), $tx, $ty)
 
     $bmp.Save((Join-Path $out ("WizardImage-{0}x{1}.png" -f $w, $h)), [System.Drawing.Imaging.ImageFormat]::Png)
     $g.Dispose(); $bmp.Dispose()

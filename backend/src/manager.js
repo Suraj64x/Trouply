@@ -113,10 +113,18 @@ function defaultBrowser() {
 }
 
 function readStore() {
-  return readJsonSafe(STORE_PATH, {
+  const store = readJsonSafe(STORE_PATH, {
     fallback: () => ({ sessions: {} }),
     onRecover: (msg) => console.warn(`[store] ${msg}`),
   });
+  // Full paths are saved, and the app's folder may have been moved or renamed since: only their last part counts.
+  const here = (dir, saved, id) => path.join(dir, path.basename(saved || id));
+  for (const [id, rec] of Object.entries(store.sessions || {})) rec.userDataDir = here(PROFILES_DIR, rec.userDataDir, id);
+  for (const [id, rec] of Object.entries(store.trash || {})) {
+    rec.userDataDir = here(PROFILES_DIR, rec.userDataDir, id);
+    if (rec.trashDir) rec.trashDir = here(TRASH_DIR, rec.trashDir);
+  }
+  return store;
 }
 
 // A rolling copy of the last good store, for readJsonSafe to fall back on; at most once a minute.

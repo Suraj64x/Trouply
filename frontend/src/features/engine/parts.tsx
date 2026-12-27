@@ -64,7 +64,7 @@ export const Banner: React.FC = () => {
   if (!status.python) {
     return (
       <div className="banner engine-banner" role="status">
-        The browser runtime is missing. Reinstall SessionManagerPro.
+        The browser runtime is missing. Reinstall Trouply.
       </div>
     );
   }

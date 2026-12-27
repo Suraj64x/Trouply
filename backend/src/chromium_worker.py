@@ -1,5 +1,5 @@
 """
-Chromium worker for SessionManagerPro: drives an installed Chrome / Edge / Brave / Chromium
+Chromium worker for Trouply: drives an installed Chrome / Edge / Brave / Chromium
 over raw CDP (nodriver launches the browser and holds the websocket; no chromedriver, no
 automation flags). Speaks exactly the JSON-lines protocol of browser_worker.py — see ENGINE.md.
 
@@ -26,7 +26,7 @@ sys.stdout = sys.stderr
 try:
     import nodriver
 except ImportError:
-    emit("error", error="the Chromium engine (nodriver) is missing from this install — reinstall SessionManagerPro")
+    emit("error", error="the Chromium engine (nodriver) is missing from this install — reinstall Trouply")
     os._exit(1)
 
 START_WAIT_S = 30

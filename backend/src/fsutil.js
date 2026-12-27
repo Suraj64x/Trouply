@@ -104,7 +104,7 @@ async function withFileLock(file, fn, { waitMs = 20_000, staleMs = 30_000 } = {}
       } catch {
         // gone meanwhile: retry at once
       }
-      if (Date.now() > deadline) throw new Error(`${path.basename(file)} is busy (another SessionManagerPro process holds it); try again`);
+      if (Date.now() > deadline) throw new Error(`${path.basename(file)} is busy (another Trouply process holds it); try again`);
       await sleep(25 + Math.random() * 25);
     }
   }
@@ -119,4 +119,14 @@ async function withFileLock(file, fn, { waitMs = 20_000, staleMs = 30_000 } = {}
   }
 }
 
-module.exports = { writeFileAtomic, readJsonSafe, withFileLock, firstValueEnd };
+/**
+ * %LOCALAPPDATA%\Trouply: downloaded browsers and icons. The app was called SessionManagerPro before; the
+ * launcher moves that folder over, and until it can (a browser in it is open) the old one stays in use.
+ */
+function appDataDir() {
+  const root = process.env.LOCALAPPDATA || require("os").tmpdir();
+  const [dir, old] = ["Trouply", "SessionManagerPro"].map((name) => path.join(root, name));
+  return !fs.existsSync(dir) && fs.existsSync(old) ? old : dir;
+}
+
+module.exports = { appDataDir, writeFileAtomic, readJsonSafe, withFileLock, firstValueEnd };

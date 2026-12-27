@@ -1,4 +1,4 @@
-# Builds release\SessionManagerPro-Setup-<version>.exe: the UI, the launcher, the stage, then
+# Builds release\Trouply-Setup-<version>.exe: the UI, the launcher, the stage, then
 # Inno Setup. Nothing is downloaded; see scripts/stage.ps1 for what the stage holds.
 $ErrorActionPreference = "Stop"
 
@@ -12,7 +12,7 @@ $iscc = @(
 if (-not $iscc) { throw "ISCC.exe not found: install Inno Setup 6.6 or newer, or set ISCC to its path." }
 
 $version = (Get-Content (Join-Path $root "package.json") -Raw | ConvertFrom-Json).version
-Write-Host "SessionManagerPro $version"
+Write-Host "Trouply $version"
 
 Push-Location $root
 try {
@@ -29,9 +29,9 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "make-assets.ps1 failed ($LASTEXITCODE)" }
     }
 
-    & $iscc /Q "/DAppVersion=$version" (Join-Path $root "installer\SessionManagerPro.iss")
+    & $iscc /Q "/DAppVersion=$version" (Join-Path $root "installer\Trouply.iss")
     if ($LASTEXITCODE -ne 0) { throw "ISCC failed ($LASTEXITCODE)" }
 } finally { Pop-Location }
 
-$setup = Get-Item (Join-Path $root "release\SessionManagerPro-Setup-$version.exe")
+$setup = Get-Item (Join-Path $root "release\Trouply-Setup-$version.exe")
 Write-Host ("{0}  {1:N1} MB" -f $setup.FullName, ($setup.Length / 1MB)) -ForegroundColor Green

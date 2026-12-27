@@ -110,7 +110,7 @@ export const SettingsPanel: React.FC<{
             </div>
             <div className="setting">
               <div>
-                <div className="row-label">Quit SessionManagerPro</div>
+                <div className="row-label">Quit Trouply</div>
                 <div className="hint">Closes every browser (cookies are saved first) and exits.</div>
               </div>
               <button className="btn danger" onClick={onQuit}>

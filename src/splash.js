@@ -39,7 +39,7 @@ function columns(left, right, gap = 6) {
 function splash({ names = 0, saved = 0, open = 0, threads = 5, queued = 0 } = {}) {
   const right = [
     "",
-    mint.bold("Session Manager Pro"),
+    mint.bold("Trouply"),
     ink("Multi-threaded Chromium Orchestrator"),
     mute(`v${version}`),
     "",

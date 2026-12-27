@@ -6,7 +6,7 @@
 const fs = require("fs");
 const path = require("path");
 const { execFile } = require("child_process");
-const { writeFileAtomic, readJsonSafe, withFileLock } = require("./fsutil");
+const { appDataDir, writeFileAtomic, readJsonSafe, withFileLock } = require("./fsutil");
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const CUSTOM_FILE = path.join(ROOT, "data", "browsers.json");
@@ -123,11 +123,11 @@ const cmpVersion = (a, b) => {
 };
 
 /**
- * %LOCALAPPDATA%\SessionManagerPro\engines\<Name>\<version>\: each <Name> is one engine (id
+ * %LOCALAPPDATA%\Trouply\engines\<Name>\<version>\: each <Name> is one engine (id
  * from the name, "GrizzEngine" -> "grizz"), its highest version folder holding a browser wins.
  */
 function engineFolders() {
-  const dir = path.join(process.env.LOCALAPPDATA || "", "SessionManagerPro", "engines");
+  const dir = path.join(appDataDir(), "engines");
   const out = [];
   let names = [];
   try {

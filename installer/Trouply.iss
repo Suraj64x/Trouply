@@ -1,7 +1,7 @@
-; SessionManagerPro per-user installer. Built by scripts/build-installer.ps1, which stages
+; Trouply per-user installer. Built by scripts/build-installer.ps1, which stages
 ; build\stage first and passes /DAppVersion from package.json:
 ;
-;   ISCC.exe /DAppVersion=1.2.0 installer\SessionManagerPro.iss
+;   ISCC.exe /DAppVersion=1.2.0 installer\Trouply.iss
 ;
 ; Everything shipped comes from build\stage (scripts/stage.ps1). The browser engine is not
 ; shipped: Setup downloads it at the end (and the panel can repeat that from Settings).
@@ -12,8 +12,8 @@
 #ifndef AppVersion
   #error Pass /DAppVersion=x.y.z (scripts/build-installer.ps1 does this)
 #endif
-#define AppName "SessionManagerPro"
-#define AppExe "SessionManagerPro.exe"
+#define AppName "Trouply"
+#define AppExe "Trouply.exe"
 #define Stage "..\build\stage"
 #define VCRedistUrl "https://aka.ms/vs/17/release/vc_redist.x64.exe"
 
@@ -38,17 +38,17 @@ WizardSizePercent=120
 ; Setup picks the image closest to the screen's DPI (installer\make-assets.ps1 draws them).
 WizardImageFile=WizardImage-*.png
 WizardSmallImageFile=WizardSmallImage-*.png
-SetupIconFile=..\assets\SessionManagerPro.ico
+SetupIconFile=..\assets\Trouply.ico
 UninstallDisplayIcon={app}\{#AppExe}
 UninstallDisplayName={#AppName}
 ; The launcher holds this mutex while it runs; Setup asks to close it first.
-AppMutex=Local\SessionManagerPro.SingleInstance
+AppMutex=Local\Trouply.SingleInstance,Local\SessionManagerPro.SingleInstance
 CloseApplications=yes
 Compression=lzma2/max
 SolidCompression=yes
 SetupLogging=yes
 OutputDir=..\release
-OutputBaseFilename=SessionManagerPro-Setup-{#AppVersion}
+OutputBaseFilename=Trouply-Setup-{#AppVersion}
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -62,6 +62,11 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 ; and then no browser starts. None of these hold user data.
 Type: filesandordirs; Name: "{app}\frontend\dist"
 Type: filesandordirs; Name: "{app}\backend\node_modules"
+; The app was called SessionManagerPro before.
+Type: files; Name: "{app}\SessionManagerPro.exe"
+Type: files; Name: "{app}\assets\SessionManagerPro.ico"
+Type: files; Name: "{autoprograms}\SessionManagerPro.lnk"
+Type: files; Name: "{autodesktop}\SessionManagerPro.lnk"
 Type: filesandordirs; Name: "{app}\backend\src"
 Type: filesandordirs; Name: "{app}\runtime\node"
 Type: filesandordirs; Name: "{app}\runtime\python"
@@ -74,7 +79,7 @@ Source: "{#Stage}\Microsoft.Web.WebView2.WinForms.dll"; DestDir: "{app}"; Flags:
 Source: "{#Stage}\WebView2Loader.dll"; DestDir: "{app}"; Flags: ignoreversion
 ; The panel reads the app version from here.
 Source: "{#Stage}\package.json"; DestDir: "{app}"; Flags: ignoreversion
-Source: "{#Stage}\assets\SessionManagerPro.ico"; DestDir: "{app}\assets"; Flags: ignoreversion
+Source: "{#Stage}\assets\Trouply.ico"; DestDir: "{app}\assets"; Flags: ignoreversion
 Source: "{#Stage}\backend\package.json"; DestDir: "{app}\backend"; Flags: ignoreversion
 Source: "{#Stage}\backend\src\*"; DestDir: "{app}\backend\src"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#Stage}\backend\node_modules\*"; DestDir: "{app}\backend\node_modules"; Flags: ignoreversion recursesubdirs createallsubdirs
@@ -99,10 +104,10 @@ Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags
 [UninstallDelete]
 ; Written at run time, so the uninstaller does not know them otherwise.
 Type: filesandordirs; Name: "{app}\backend\src\__pycache__"
-Type: filesandordirs; Name: "{localappdata}\SessionManagerPro\edge_profile"
-Type: filesandordirs; Name: "{localappdata}\SessionManagerPro\webview2"
-Type: files; Name: "{localappdata}\SessionManagerPro\window.json"
-Type: dirifempty; Name: "{localappdata}\SessionManagerPro"
+Type: filesandordirs; Name: "{localappdata}\Trouply\edge_profile"
+Type: filesandordirs; Name: "{localappdata}\Trouply\webview2"
+Type: files; Name: "{localappdata}\Trouply\window.json"
+Type: dirifempty; Name: "{localappdata}\Trouply"
 
 [Code]
 const
@@ -191,7 +196,7 @@ begin
   end;
   if not EngineOk then
     SuppressibleMsgBox('The browser engine could not be downloaded (are you offline?).' + #13#10#13#10 +
-      'SessionManagerPro is installed. Download the engine later from Settings > Browser engine, or run Setup again to repair.',
+      'Trouply is installed. Download the engine later from Settings > Browser engine, or run Setup again to repair.',
       mbError, MB_OK, IDOK)
   else if not GeoOk then
     SuppressibleMsgBox('The location database could not be downloaded. It is fetched again when a profile first starts; running Setup again also repairs it.',

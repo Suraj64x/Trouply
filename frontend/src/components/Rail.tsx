@@ -39,7 +39,7 @@ const MARK = faceOf('smp-mark', 'var(--accent)', { style: 'plain', eyes: 'happy'
 export const Brand: React.FC = () => (
   <div className="brand">
     <FaceSvg face={MARK} size={34} />
-    <span className="brand-name">SessionManagerPro</span>
+    <span className="brand-name">Trouply</span>
   </div>
 );
 

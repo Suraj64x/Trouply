@@ -489,7 +489,7 @@ const Panel: React.FC = () => {
   const quitApp = async () => {
     const live = pool?.activeCount ?? 0;
     const ok = await confirm({
-      title: 'Quit SessionManagerPro?',
+      title: 'Quit Trouply?',
       body: live
         ? `${live} running browser${live > 1 ? 's' : ''} will close. Cookies are saved first.`
         : 'The app and its tray icon will close.',
@@ -621,7 +621,7 @@ const Panel: React.FC = () => {
     return (
       <div className="quit-screen" role="status">
         <FaceHuddle mood="calm" />
-        <h1>SessionManagerPro has quit</h1>
+        <h1>Trouply has quit</h1>
         <p className="hint">All browsers were closed and their cookies saved. You can close this window.</p>
       </div>
     );

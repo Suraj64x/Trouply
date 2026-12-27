@@ -1,10 +1,10 @@
 <div align="center">
 
-# ⚡ SessionManagerPro
+# ⚡ Trouply
 **Multi-Threaded Anti-Detect Orchestrator & GUI Panel with InvisiblePlaywright**
 
 <p align="center">
-  <img src="https://img.shields.io/badge/SessionManagerPro-v1.2.0-8B5CF6?style=for-the-badge&logo=codeigniter&logoColor=white&labelColor=111111" alt="SessionManagerPro" />
+  <img src="https://img.shields.io/badge/Trouply-v1.2.0-8B5CF6?style=for-the-badge&logo=codeigniter&logoColor=white&labelColor=111111" alt="Trouply" />
   <img src="https://img.shields.io/badge/React-19-61dafb?style=for-the-badge&logo=react&logoColor=black&labelColor=111111" alt="React" />
   <img src="https://img.shields.io/badge/TypeScript-Ready-3178c6?style=for-the-badge&logo=typescript&logoColor=white&labelColor=111111" alt="TypeScript" />
   <img src="https://img.shields.io/badge/InvisiblePlaywright-Stealth-FF7139?style=for-the-badge&logo=firefox&logoColor=white&labelColor=111111" alt="InvisiblePlaywright" />
@@ -33,10 +33,10 @@ One Profile • One Sticky Proxy • One Hardware Fingerprint • Dual Cookie Pe
 
 ## 🚀 Quick Start
 
-Launch SessionManagerPro exactly how you prefer. The system intelligently manages the backend server lifecycle.
+Launch Trouply exactly how you prefer. The system intelligently manages the backend server lifecycle.
 
 ### Install (Windows 10/11 x64)
-Run `SessionManagerPro-Setup-1.2.0.exe`. It installs for your user only (no admin prompt) into `%LOCALAPPDATA%\Programs\SessionManagerPro`, with its own Node.js and Python runtimes — nothing else to install.
+Run `Trouply-Setup-1.2.0.exe`. It installs for your user only (no admin prompt) into `%LOCALAPPDATA%\Programs\Trouply`, with its own Node.js and Python runtimes — nothing else to install.
 
 - **Browser engine.** The patched Firefox (~240 MB download, ~550 MB on disk) is fetched at the end of Setup into `%LOCALAPPDATA%\invisible-playwright`. If that fails (offline), use **Settings → Browser engine → Download** in the panel, or run Setup again.
 - **Visual C++ runtime.** The engine needs the Microsoft Visual C++ 2015–2022 x64 runtime. Setup warns when it is missing and links to [the download](https://aka.ms/vs/17/release/vc_redist.x64.exe).
@@ -50,7 +50,7 @@ Launch the native, frameless Edge WebView2 desktop app. It handles the local ser
 - **Quit** (Settings or the tray menu) closes every browser, saving its cookies first, then exits.
 ```powershell
 npm run app
-# Or simply double-click SessionManagerPro.exe
+# Or simply double-click Trouply.exe
 ```
 
 ### Web Browser Mode
@@ -108,8 +108,8 @@ Automation scripts stop after 10 minutes.
 A clean, modular enterprise structure.
 
 ```text
-SessionManagerPro/
-├── SessionManagerPro.exe      # Native Windows Desktop Executable (Edge WebView)
+Trouply/
+├── Trouply.exe      # Native Windows Desktop Executable (Edge WebView)
 ├── backend/                   # Node.js Server & Session Engine
 │   └── src/                   # Express REST API, WebSockets, Orchestrator, InvisiblePlaywright Runner
 ├── frontend/                  # React 19 + Vite GUI Panel
@@ -131,12 +131,12 @@ Master orchestration scripts at your fingertips.
 | `npm run app` | Launches the native Windows desktop app |
 | `npm start` | Starts backend & opens dashboard in default web browser |
 | `npm run cli` | Runs the interactive terminal CLI |
-| `npm run build` | Compiles both the React frontend and `SessionManagerPro.exe` |
+| `npm run build` | Compiles both the React frontend and `Trouply.exe` |
 | `npm run build:ui`| Rebuilds only the React frontend |
-| `npm run build:exe`| Recompiles `SessionManagerPro.exe` using `csc.exe` |
+| `npm run build:exe`| Recompiles `Trouply.exe` using `csc.exe` |
 | `npm run selfcheck`| Runs automated environment and dependency verification |
 | `npm run stage` | Assembles the installable app with its runtimes in `build/stage` |
-| `npm run build:setup` | Builds the UI, the exe and the stage, then `release/SessionManagerPro-Setup-<version>.exe` |
+| `npm run build:setup` | Builds the UI, the exe and the stage, then `release/Trouply-Setup-<version>.exe` |
 
 ### Building the installer
 
@@ -149,5 +149,5 @@ npm run build:setup
 <br/>
 
 <div align="center">
-  <sub>Built with 🖤 by the SessionManagerPro Team</sub>
+  <sub>Built with 🖤 by the Trouply Team</sub>
 </div>

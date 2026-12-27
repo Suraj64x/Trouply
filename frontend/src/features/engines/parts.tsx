@@ -224,7 +224,7 @@ export const EnginesSection: React.FC = () => {
         </button>
       </form>
       <p className="hint">
-        Engines placed in <span className="mono">%LOCALAPPDATA%\SessionManagerPro\engines\&lt;Name&gt;\&lt;version&gt;</span> appear here by
+        Engines placed in <span className="mono">%LOCALAPPDATA%\Trouply\engines\&lt;Name&gt;\&lt;version&gt;</span> appear here by
         themselves.
       </p>
     </div>

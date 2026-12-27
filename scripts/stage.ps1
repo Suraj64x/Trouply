@@ -25,8 +25,8 @@ function Get-Size([string]$path) {
 # --- preconditions --------------------------------------------------------------------
 $dist = Join-Path $root "frontend\dist\index.html"
 if (-not (Test-Path $dist)) { throw "frontend\dist is missing: run npm run build:ui first." }
-$exe = Join-Path $root "SessionManagerPro.exe"
-if (-not (Test-Path $exe)) { throw "SessionManagerPro.exe is missing: run npm run build:exe first." }
+$exe = Join-Path $root "Trouply.exe"
+if (-not (Test-Path $exe)) { throw "Trouply.exe is missing: run npm run build:exe first." }
 # The dashboard window (WebView2); build-exe.ps1 puts them beside the exe.
 $webview2 = @("Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll", "WebView2Loader.dll")
 foreach ($f in $webview2) {
@@ -55,8 +55,8 @@ if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory -Force $stage | Out-Null
 
 # --- app --------------------------------------------------------------------------------
-Copy-Files $root $stage (@("SessionManagerPro.exe", "package.json") + $webview2)
-Copy-Files (Join-Path $root "assets") (Join-Path $stage "assets") @("SessionManagerPro.ico")
+Copy-Files $root $stage (@("Trouply.exe", "package.json") + $webview2)
+Copy-Files (Join-Path $root "assets") (Join-Path $stage "assets") @("Trouply.ico")
 Copy-Tree (Join-Path $root "frontend\dist") (Join-Path $stage "frontend\dist")
 Copy-Tree (Join-Path $root "backend\src") (Join-Path $stage "backend\src") @("/XD", "__pycache__", "/XF", "*.pyc", "*.tmp")
 Copy-Files (Join-Path $root "backend") (Join-Path $stage "backend") @("package.json", "package-lock.json")

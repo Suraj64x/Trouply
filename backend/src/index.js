@@ -67,7 +67,7 @@ async function selfcheck() {
   const { findPythonExe, workerEnv } = require("./worker_runner");
   const { execFileSync } = require("child_process");
   const pyExe = findPythonExe();
-  if (!pyExe) throw new Error("Python runtime not found: expected runtime\\python\\python.exe or .venv (reinstall SessionManagerPro)");
+  if (!pyExe) throw new Error("Python runtime not found: expected runtime\\python\\python.exe or .venv (reinstall Trouply)");
   const run = (args) => execFileSync(pyExe, ["-E", "-s", ...args], { encoding: "utf8", env: workerEnv(), windowsHide: true }).trim();
   const pyVer = run(["--version"]);
   if (!pyVer.includes("3.11")) throw new Error(`Expected Python 3.11.x runtime, but found: ${pyVer}`);

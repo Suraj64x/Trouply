@@ -1,5 +1,5 @@
 """
-InvisiblePlaywright Worker Process for SessionManagerPro.
+InvisiblePlaywright Worker Process for Trouply.
 Manages a persistent, undetected Firefox session using invisible_playwright.
 Communicates with Node.js backend over JSON lines via stdin/stdout.
 """

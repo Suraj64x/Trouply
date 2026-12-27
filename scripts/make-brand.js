@@ -1,4 +1,4 @@
-// Renders assets/logo.svg into the app icon (assets/SessionManagerPro.ico) with headless
+// Renders assets/logo.svg into the app icon (assets/Trouply.ico) with headless
 // Microsoft Edge — a throwaway profile, no window. Run after changing the logo:
 //   node scripts/make-brand.js
 const fs = require("fs");
@@ -135,8 +135,8 @@ try {
     const png = render(`<div style="display:block;width:${size}px;height:${size}px">${logoAt(size)}</div>`, size, size);
     return { size, data: size >= 256 ? png : dib(decodePng(png)) };
   });
-  fs.writeFileSync(path.join(ASSETS, "SessionManagerPro.ico"), ico(images));
-  console.log(`assets/SessionManagerPro.ico — ${images.map((i) => i.size).join(", ")} px`);
+  fs.writeFileSync(path.join(ASSETS, "Trouply.ico"), ico(images));
+  console.log(`assets/Trouply.ico — ${images.map((i) => i.size).join(", ")} px`);
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
 }

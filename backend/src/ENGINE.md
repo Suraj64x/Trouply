@@ -267,7 +267,7 @@ worker and the browser never hold it.
 
 No system Python, no `py.exe`: their site-packages would not hold the pinned engine. With
 `null`, `launchWorker` rejects with
-`Python runtime missing — expected <ROOT>\runtime\python\python.exe (reinstall SessionManagerPro)`.
+`Python runtime missing — expected <ROOT>\runtime\python\python.exe (reinstall Trouply)`.
 
 The worker is spawned as `python -E -s browser_worker.py …` (or `chromium_worker.py` / `firefox_manual.py`, §7) (ignore `PYTHON*` variables and
 the user site) with `workerEnv()` (exported): a copy of `process.env` minus `PYTHONHOME` and
@@ -435,7 +435,7 @@ proxy password. `getStatus().live[].browser` is the running profile's id. A clon
 | `chrome`, `chrome-beta`, `chrome-dev`, `chrome-canary`, `chromium`, `edge`, `brave` | Google Chrome, Chrome Beta, … | `chromium` | `Program Files`, `Program Files (x86)` and `%LOCALAPPDATA%` + the usual folder, or any path the registry's `App Paths` / `Clients\StartMenuInternet` keys (HKLM + HKCU) give, matched by its tail (`…\Google\Chrome SxS\Application\chrome.exe` → `chrome-canary`) |
 | `firefox`, `firefox-dev`, `firefox-nightly` | Firefox, Firefox Developer Edition, Firefox Nightly | `firefox-manual` | same |
 | `pw-chromium-<build>`, `pw-firefox-<build>` | Playwright Chromium / Playwright Firefox `<version>` | `chromium` / `firefox-manual` | `%PLAYWRIGHT_BROWSERS_PATH%` or `%LOCALAPPDATA%\ms-playwright` (`chromium-<n>\chrome-win64\chrome.exe` or `chrome-win\…`, `firefox-<n>\firefox\firefox.exe`; `chromium_headless_shell` is not a full browser and is skipped) |
-| `<slug>`, e.g. `grizz` | the folder name, e.g. `GrizzEngine` | by its DLLs | `%LOCALAPPDATA%\SessionManagerPro\engines\<Name>\<version>\`: `chrome.dll` → chromium, `xul.dll` → firefox; the exe is the first of `chrome.exe`, `chromium.exe`, `worker.exe`, `msedge.exe`, `brave.exe`, `firefox.exe`; the highest version wins and all are listed in `versions`; the id is the lower-cased name without a trailing "engine" |
+| `<slug>`, e.g. `grizz` | the folder name, e.g. `GrizzEngine` | by its DLLs | `%LOCALAPPDATA%\Trouply\engines\<Name>\<version>\`: `chrome.dll` → chromium, `xul.dll` → firefox; the exe is the first of `chrome.exe`, `chromium.exe`, `worker.exe`, `msedge.exe`, `brave.exe`, `firefox.exe`; the highest version wins and all are listed in `versions`; the id is the lower-cased name without a trailing "engine" |
 | `custom-<slug>` | as given | by exe name, else DLLs | `data/browsers.json`, added by the user |
 
 **What the panel offers.** `list()` returns only the engines this app drives well: the stealth

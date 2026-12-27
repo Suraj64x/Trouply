@@ -259,15 +259,11 @@ The **API** page in the app has the same example for your own profiles, also for
 
 ## 🏗️ How it is built
 
-```mermaid
-flowchart LR
-  A["🖥️ Trouply.exe<br/>C# window"] --> B["🎨 Panel<br/>React 19 + TypeScript"]
-  B --> C["⚙️ Server<br/>Node.js, only on your PC"]
-  C --> D["🎭 One worker per profile<br/>Python + Playwright"]
-  D --> E["🌐 Chromium"]
-  E --> F["🔒 Local tunnel"]
-  F --> G["🌍 Your proxy"]
-```
+<div align="center">
+
+🖥️ **Window** → ⚙️ **Local server** → 🎭 **One worker per profile** → 🌐 **Chromium** → 🔒 **Local tunnel** → 🌍 **Your proxy**
+
+</div>
 
 ```text
 Trouply/

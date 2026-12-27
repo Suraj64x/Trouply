@@ -4,11 +4,9 @@ const {
   createSessionRecord,
   getSession,
   parseProxy,
-  generateFingerprint,
   listSessions,
   trashSession,
   purgeTrash,
-  listAllFingerprints,
   PROXY_FILE,
 } = require("./manager");
 
@@ -26,13 +24,14 @@ function firstProxyLine() {
 async function checkProfiles() {
   const line = firstProxyLine();
   if (!line) return "skipped (no proxies in resources/proxies)";
-  if (!listAllFingerprints().length) return "skipped (no fingerprints in resources/fpts)";
+  if (!require("./fingerprint").listFptFiles().length) return "skipped (no fingerprints in resources/fpts)";
 
   const p = parseProxy(line);
   if (!p.host || !p.port) throw new Error("proxy parse failed");
 
-  const a = await generateFingerprint(p);
-  if (!a.userAgent || !a.viewport.width || !a.webgl.vendor || !a.timezone || !a.file) {
+  const { buildFingerprint, listFptFiles } = require("./fingerprint");
+  const a = buildFingerprint(listFptFiles()[0]);
+  if (!a.userAgent || !a.viewport.width || !a.webgl.vendor || !a.file) {
     throw new Error("fingerprint incomplete");
   }
 
@@ -76,7 +75,7 @@ async function selfcheck() {
 
   // Status only: this never downloads the engine.
   const engine = await require("./features/engine").status();
-  console.log(engine.ready ? `engine: ready, ${engine.detail}` : `engine: not downloaded (${engine.detail}); use Settings > Browser engine > Download`);
+  console.log(engine.ready ? `engine: ready, ${engine.detail}` : `engine: not downloaded (${engine.detail}); only old Stealth Firefox profiles need it`);
   console.log("selfcheck ok");
 }
 

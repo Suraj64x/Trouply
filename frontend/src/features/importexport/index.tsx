@@ -21,9 +21,12 @@ export const contributions: Contributions = {
     </>
   ),
   rowMenu: ({ session, close }) => (
-    <button onClick={() => (close(), openDialog({ kind: 'export', ids: [session.id] }))}>
-      <Download size={12} /> Export…
-    </button>
+    <>
+      <hr />
+      <button onClick={() => (close(), openDialog({ kind: 'export', ids: [session.id] }))}>
+        <Download size={12} /> Export…
+      </button>
+    </>
   ),
   bulkBar: ({ ids }) => (
     <button className="btn xs" onClick={() => openDialog({ kind: 'export', ids })}>

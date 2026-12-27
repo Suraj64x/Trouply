@@ -84,7 +84,7 @@ const summary = (t: Template) =>
     t.startUrls.length > 0 && `${t.startUrls.length} start page${t.startUrls.length === 1 ? '' : 's'}`,
   ]
     .filter(Boolean)
-    .join(' · ');
+    .join(', ');
 
 /* ---------------- Profiles header: Quick profile ▾ ---------------- */
 
@@ -151,13 +151,13 @@ export const QuickProfile: React.FC<{ onNew: () => void }> = ({ onNew }) => {
                   <LayoutTemplate size={12} />
                   <span>
                     From {t.name}
-                    {t.isDefault ? ' · default' : ''}
+                    {t.isDefault && t.name.toLowerCase() !== 'default' ? ' (default)' : ''}
                   </span>
                 </button>
               ))}
               {error && (
                 <button onClick={() => (close(), reload())}>
-                  <CircleAlert size={12} /> Templates unavailable · retry
+                  <CircleAlert size={12} /> Templates unavailable, retry
                 </button>
               )}
               <button onClick={() => (close(), setSeveral(true))} disabled={!templates?.length}>
@@ -184,6 +184,9 @@ export const QuickProfile: React.FC<{ onNew: () => void }> = ({ onNew }) => {
   );
 };
 
+/** The server's own limit (backend features/templates.js). */
+const MAX_COUNT = 5000;
+
 const CreateSeveral: React.FC<{
   templates: Template[];
   initial: string;
@@ -198,7 +201,7 @@ const CreateSeveral: React.FC<{
   const names = previewNames(t.pattern, Math.min(count, 3), taken);
   const noCounter = count > 1 && !hasCounter(t.pattern);
   const oneOnly = count > 1 && (t.proxyStrategy === 'specific' || t.fptStrategy === 'specific');
-  const valid = Number.isInteger(count) && count >= 1 && count <= 100 && !noCounter && !oneOnly;
+  const valid = Number.isInteger(count) && count >= 1 && count <= MAX_COUNT && !noCounter && !oneOnly;
 
   return (
     <Modal
@@ -232,7 +235,7 @@ const CreateSeveral: React.FC<{
               id="tpl-sev-count"
               type="number"
               min={1}
-              max={100}
+              max={MAX_COUNT}
               className="input tpl-num"
               value={count}
               onChange={(e) => setCount(Number(e.target.value))}
@@ -505,7 +508,7 @@ const TemplateForm: React.FC<{ template: Template | null; onClose: () => void; o
           <label htmlFor="tpl-pattern">Profile name pattern</label>
           <input id="tpl-pattern" className="input mono" value={form.pattern} onChange={(e) => set('pattern', e.target.value)} maxLength={80} />
           <span className="hint">
-            {'{n}'} counter · {'{n:03}'} zero-padded · {'{date}'} today{next && ` · next: ${next}`}
+            {'{n}'} counts, {'{n:03}'} counts with zeros, {'{date}'} is today.{next && ` Next: ${next}`}
           </span>
         </div>
         <div className="inline" style={{ alignItems: 'flex-start' }}>
@@ -608,8 +611,8 @@ const TemplateForm: React.FC<{ template: Template | null; onClose: () => void; o
                   const m = fptMeta(f);
                   return {
                     value: f.file,
-                    label: `${m.shortId} · ${m.country || '—'} · ${f.platform}`,
-                    hint: f.isAssigned ? 'bound' : undefined,
+                    label: m.label,
+                    hint: f.isAssigned ? 'in use' : m.shortId,
                     title: f.file,
                   };
                 }),

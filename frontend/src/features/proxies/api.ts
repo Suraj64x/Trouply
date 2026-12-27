@@ -22,7 +22,6 @@ async function fetchJson<T>(url: string, options?: RequestInit): Promise<T> {
 const post = <T>(url: string, body?: unknown) =>
   fetchJson<T>(url, { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) });
 const patch = <T>(url: string, body: unknown) => fetchJson<T>(url, { method: 'PATCH', body: JSON.stringify(body) });
-const del = <T>(url: string) => fetchJson<T>(url, { method: 'DELETE' });
 const enc = encodeURIComponent;
 
 export type ProxyEdit = Partial<Pick<LibProxy, 'name' | 'notes' | 'changeIpUrl' | 'scheme' | 'username'>> & { password?: string };
@@ -34,9 +33,8 @@ export const api = {
     fetchJson<ParseRow[]>('/api/proxies/parse', { method: 'POST', body: JSON.stringify({ text, defaultScheme }), signal }),
   add: (text: string, defaultScheme: string) => post<AddResult>('/api/proxies', { text, defaultScheme }),
   update: (id: string, body: ProxyEdit) => patch<LibProxy>(`/api/proxies/${enc(id)}`, body),
-  /** `force` deletes a bound proxy; the profile keeps its own copy. */
-  remove: (id: string, force = false) =>
-    del<{ ok: boolean; keptBy: string | null; note?: string }>(`/api/proxies/${enc(id)}${force ? '?force=1' : ''}`),
+  /** Bound ones too: their profiles keep their own copy. */
+  remove: (ids: string[]) => post<{ deleted: number }>('/api/proxies/delete', { ids }),
   /** Resolves when every id is checked; each result also arrives as a `proxy` event. */
   check: (ids: string[]) => post<CheckSummary>('/api/proxies/check', { ids }),
   rotate: (id: string) => post<{ id: string; rotated: number; check: ProxyCheck | null }>(`/api/proxies/${enc(id)}/rotate`),

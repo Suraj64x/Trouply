@@ -93,7 +93,7 @@ function writeHtml(rows) {
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <title>Session Manager</title>
+  <title>Trouply</title>
   <style>
     :root { color-scheme: light; }
     * { box-sizing: border-box; }
@@ -238,10 +238,17 @@ function writeHtml(rows) {
   fs.writeFileSync(HTML_PATH, html);
 }
 
+let written = 0;
+const csvTime = () => fs.statSync(CSV_PATH, { throwIfNoEntry: false })?.mtimeMs || 0;
+
+/** Someone saved sessions.csv since it was last written here. */
+const isEdited = () => written > 0 && csvTime() > 0 && csvTime() !== written;
+
 function writeSessionSheet(sessions) {
   fs.mkdirSync(UPDATES_DIR, { recursive: true });
   const rows = (sessions || []).map(rowFromSession);
   writeCsv(rows);
+  written = csvTime();
   writeHtml(rows);
   return { csv: CSV_PATH, html: HTML_PATH, count: rows.length };
 }
@@ -289,6 +296,7 @@ module.exports = {
   HTML_PATH,
   writeSessionSheet,
   readSessionSheet,
+  isEdited,
   openSessionSheet,
   openSessionCsv,
 };

@@ -121,8 +121,9 @@ const PREFS = { "dom.webnotifications.enabled": false };
       { name: "auto", mode: "automation", code: "await page.fill('#q', profile.id); log('filled'); await sleep(20); return (await page.evaluate(() => document.querySelector('#q').value)) + ':' + random(5,5);" },
       ["rpc-check"], deps
     );
-    await sleep(2500);
-    const done = scripts.recentRuns().find((r) => r.id === snap.id).results["rpc-check"];
+    const auto = () => scripts.recentRuns().find((r) => r.id === snap.id).results["rpc-check"];
+    for (let i = 0; i < 80 && auto().state === "running"; i++) await sleep(250);
+    const done = auto();
     check("automation script runs via page proxy", done.state === "ok" && done.value === "rpc-check:5", JSON.stringify(done).slice(0, 160));
     check("log() lines captured", done.logs?.includes("filled"));
 

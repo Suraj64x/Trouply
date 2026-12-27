@@ -1,10 +1,11 @@
 ; Trouply per-user installer. Built by scripts/build-installer.ps1, which stages
 ; build\stage first and passes /DAppVersion from package.json:
 ;
-;   ISCC.exe /DAppVersion=1.2.0 installer\Trouply.iss
+;   ISCC.exe /DAppVersion=1.3.0 installer\Trouply.iss
 ;
-; Everything shipped comes from build\stage (scripts/stage.ps1). The browser engine is not
-; shipped: Setup downloads it at the end (and the panel can repeat that from Settings).
+; Everything shipped comes from build\stage (scripts/stage.ps1). Setup downloads nothing:
+; profiles run on the Chrome already on the PC, or on Trouply Chromium or ABS, which are
+; downloaded from their makers when the user asks for them in Settings > Browsers.
 
 #if VER < EncodeVer(6, 6, 0)
   #error Inno Setup 6.6 or newer is required (modern dynamic wizard style, PNG wizard images)
@@ -27,6 +28,7 @@ AppPublisher={#AppName}
 VersionInfoVersion={#AppVersion}
 ; Per user, no UAC: {autopf} is %LOCALAPPDATA%\Programs, writable by the app itself (data\, updates\).
 PrivilegesRequired=lowest
+; An update stays in the folder of the old install, also when that is still called SessionManagerPro: its data is in there.
 DefaultDirName={autopf}\{#AppName}
 DisableProgramGroupPage=yes
 DisableWelcomePage=no
@@ -35,7 +37,7 @@ ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
 WizardStyle=modern dynamic windows11
 WizardSizePercent=120
-; Setup picks the image closest to the screen's DPI (installer\make-assets.ps1 draws them).
+; Setup picks the image closest to the screen's DPI (scripts\make-brand.js draws them).
 WizardImageFile=WizardImage-*.png
 WizardSmallImageFile=WizardSmallImage-*.png
 SetupIconFile=..\assets\Trouply.ico
@@ -48,7 +50,7 @@ Compression=lzma2/max
 SolidCompression=yes
 SetupLogging=yes
 OutputDir=..\release
-OutputBaseFilename=Trouply-Setup-{#AppVersion}
+OutputBaseFilename={#AppName}-Setup-{#AppVersion}
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
@@ -61,12 +63,13 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 ; not linger. An old *.dist-info left beside a new one breaks invisible_core's version pin,
 ; and then no browser starts. None of these hold user data.
 Type: filesandordirs; Name: "{app}\frontend\dist"
+; Shortcuts from before the app was called Trouply.
+Type: files; Name: "{autoprograms}\SessionManagerPro.lnk"
+Type: files; Name: "{autodesktop}\SessionManagerPro.lnk"
 Type: filesandordirs; Name: "{app}\backend\node_modules"
 ; The app was called SessionManagerPro before.
 Type: files; Name: "{app}\SessionManagerPro.exe"
 Type: files; Name: "{app}\assets\SessionManagerPro.ico"
-Type: files; Name: "{autoprograms}\SessionManagerPro.lnk"
-Type: files; Name: "{autodesktop}\SessionManagerPro.lnk"
 Type: filesandordirs; Name: "{app}\backend\src"
 Type: filesandordirs; Name: "{app}\runtime\node"
 Type: filesandordirs; Name: "{app}\runtime\python"
@@ -113,13 +116,6 @@ Type: dirifempty; Name: "{localappdata}\Trouply"
 const
   VCKey = 'SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x64';
 
-var
-  EnginePage: TOutputMarqueeProgressWizardPage;
-  Step: String;  { the running step's caption, kept above each output line }
-
-function SetEnvironmentVariable(lpName, lpValue: String): BOOL;
-  external 'SetEnvironmentVariableW@kernel32.dll stdcall';
-
 { The x64 redistributable registers in either registry view depending on its version. }
 function VCRuntimeInstalled: Boolean;
 var
@@ -136,71 +132,13 @@ begin
   Result := True;
   if VCRuntimeInstalled then Exit;
   Log('Visual C++ 2015-2022 x64 runtime not found');
-  { Warn and carry on: the app installs fine, only its browsers need the runtime. }
+  { Warn and carry on: the app installs fine, only starting a profile may need the runtime. }
   if SuppressibleMsgBox(
-       'The browser engine needs the Microsoft Visual C++ 2015-2022 runtime (x64), which is not installed.' + #13#10#13#10 +
+       '{#AppName} needs the Microsoft Visual C++ 2015-2022 runtime (x64), which is not installed.' + #13#10#13#10 +
        'Setup will continue. Install the runtime before starting a profile:' + #13#10 + '{#VCRedistUrl}' + #13#10#13#10 +
        'Open the download now?',
        mbInformation, MB_YESNO, IDNO) = IDYES then
     ShellExec('open', '{#VCRedistUrl}', '', '', SW_SHOWNORMAL, ewNoWait, ErrorCode);
-end;
-
-procedure InitializeWizard;
-begin
-  EnginePage := CreateOutputMarqueeProgressPage('Downloading the browser engine',
-    'The patched Firefox is about 240 MB. It is downloaded once and kept for every profile.');
-end;
-
-{ Each output line of the running step: shown under the bar and kept in the Setup log. }
-procedure EngineLog(const S: String; const Error, FirstLine: Boolean);
-begin
-  Log('engine: ' + S);
-  if Trim(S) <> '' then
-    EnginePage.SetText(Step, Trim(S));
-  EnginePage.Animate;
-end;
-
-{ Runs the bundled Python with the worker's isolation flags; -u streams lines as printed. }
-function RunPython(const Status, Args: String): Boolean;
-var
-  ResultCode: Integer;
-begin
-  Step := Status;
-  EnginePage.SetText(Status, '');
-  EnginePage.Animate;
-  Result := False;
-  try
-    Result := ExecAndLogOutput(ExpandConstant('{app}\runtime\python\python.exe'), '-E -s -u ' + Args,
-      ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, ResultCode, @EngineLog) and (ResultCode = 0);
-    if not Result then Log(Format('exit code %d', [ResultCode]));
-  except
-    Log(GetExceptionMessage);
-  end;
-end;
-
-procedure CurStepChanged(CurStep: TSetupStep);
-var
-  EngineOk, GeoOk: Boolean;
-begin
-  if CurStep <> ssPostInstall then Exit;
-  { As the app runs it: never pip-install on a version mismatch, never the user site. }
-  SetEnvironmentVariable('INVISIBLE_CORE_AUTOFIX', 'off');
-  SetEnvironmentVariable('PYTHONNOUSERSITE', '1');
-  EnginePage.Show;
-  try
-    EngineOk := RunPython('Downloading and verifying the browser engine...', '-m invisible_playwright fetch');
-    GeoOk := RunPython('Downloading the location database...',
-      '-c "from invisible_core import ensure_geoip_mmdb; ensure_geoip_mmdb()"');
-  finally
-    EnginePage.Hide;
-  end;
-  if not EngineOk then
-    SuppressibleMsgBox('The browser engine could not be downloaded (are you offline?).' + #13#10#13#10 +
-      'Trouply is installed. Download the engine later from Settings > Browser engine, or run Setup again to repair.',
-      mbError, MB_OK, IDOK)
-  else if not GeoOk then
-    SuppressibleMsgBox('The location database could not be downloaded. It is fetched again when a profile first starts; running Setup again also repairs it.',
-      mbInformation, MB_OK, IDOK);
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);

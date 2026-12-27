@@ -1,31 +1,38 @@
 // Which browser a profile runs on. See ENGINE.md §7.
 //
-// Every entry: { id, name, family: "chromium" | "firefox", kind, path, version, automation,
-// installed, fingerprintBrowsers, note?, builtin?, custom? }. `kind` picks the worker
-// (worker_runner.js ENGINES): "stealth" | "chromium" | "firefox-manual".
+// Every entry: { id, name, family, kind, path, version, automation, installed, fingerprintBrowsers,
+// note?, builtin?, custom?, download? }. Every one is a Chromium (the owner's
+// choice, 2026-12-27) except the hidden "stealth" entry of old profiles, whose `family` is "firefox".
+// `kind` picks the worker (worker_runner.js ENGINES): "stealth" | "chromium" | "abs".
 const fs = require("fs");
 const path = require("path");
 const { execFile } = require("child_process");
-const { appDataDir, writeFileAtomic, readJsonSafe, withFileLock } = require("./fsutil");
+const { writeFileAtomic, readJsonSafe, withFileLock } = require("./fsutil");
+const downloads = require("./browser_downloads");
 
 const ROOT = path.resolve(__dirname, "..", "..");
 const CUSTOM_FILE = path.join(ROOT, "data", "browsers.json");
+// What a record without `browser` runs on. No longer offered for new profiles (see OFFERED).
 const DEFAULT_BROWSER = "stealth-firefox";
 const CACHE_MS = 60_000;
 
 // Well-known installs, found under Program Files, Program Files (x86) and %LOCALAPPDATA%, or
 // wherever the registry says (matched by the tail of the path).
 const KNOWN = [
-  { id: "chrome", name: "Google Chrome", family: "chromium", tail: "Google\\Chrome\\Application\\chrome.exe" },
-  { id: "chrome-beta", name: "Chrome Beta", family: "chromium", tail: "Google\\Chrome Beta\\Application\\chrome.exe" },
-  { id: "chrome-dev", name: "Chrome Dev", family: "chromium", tail: "Google\\Chrome Dev\\Application\\chrome.exe" },
-  { id: "chrome-canary", name: "Chrome Canary", family: "chromium", tail: "Google\\Chrome SxS\\Application\\chrome.exe" },
-  { id: "chromium", name: "Chromium", family: "chromium", tail: "Chromium\\Application\\chrome.exe" },
-  { id: "edge", name: "Microsoft Edge", family: "chromium", tail: "Microsoft\\Edge\\Application\\msedge.exe" },
-  { id: "brave", name: "Brave", family: "chromium", tail: "BraveSoftware\\Brave-Browser\\Application\\brave.exe" },
-  { id: "firefox", name: "Firefox", family: "firefox", tail: "Mozilla Firefox\\firefox.exe" },
-  { id: "firefox-dev", name: "Firefox Developer Edition", family: "firefox", tail: "Firefox Developer Edition\\firefox.exe" },
-  { id: "firefox-nightly", name: "Firefox Nightly", family: "firefox", tail: "Firefox Nightly\\firefox.exe" },
+  { id: "chrome", name: "Google Chrome", tail: "Google\\Chrome\\Application\\chrome.exe" },
+  { id: "chrome-beta", name: "Chrome Beta", tail: "Google\\Chrome Beta\\Application\\chrome.exe" },
+  { id: "chrome-dev", name: "Chrome Dev", tail: "Google\\Chrome Dev\\Application\\chrome.exe" },
+  { id: "chrome-canary", name: "Chrome Canary", tail: "Google\\Chrome SxS\\Application\\chrome.exe" },
+  { id: "chromium", name: "Chromium", tail: "Chromium\\Application\\chrome.exe" },
+];
+// No longer offered (2026-12-27); an old profile that names one gets asked for another browser.
+const REMOVED = [
+  [/^edge$/, "Microsoft Edge"],
+  [/^brave$/, "Brave"],
+  [/^camoufox$/, "Camoufox"],
+  [/^(pw-)?firefox/, "Firefox"],
+  [/^obscura$/, "obscura"],
+  [/^cloakbrowser$/, "CloakBrowser"],
 ];
 
 const REG_KEYS = [
@@ -37,11 +44,13 @@ const REG_KEYS = [
 
 const NOTES = {
   chromium:
-    "Runs the browser's own fingerprint; a bound Chrome fingerprint adds its OS, hardware, screen and GPU. Timezone, language, geolocation, DNS and WebRTC follow the proxy.",
-  "firefox-manual":
-    "Manual only: no scripts, warm-up or broadcast. The proxy login is handled by the panel's local tunnel, so Firefox never asks for it.",
+    "Each profile gets its own device: CPU cores, memory, graphics card and the way it draws text, the same at every start. A bound Chrome fingerprint sets them instead. Timezone, language, geolocation, DNS and WebRTC follow the proxy.",
+  "trouply-chromium":
+    "Google's own Chromium build, downloaded from Google and kept apart from the Chrome on this PC. Each profile gets its own device, the same at every start; a bound Chrome fingerprint sets it instead. Timezone, language, geolocation, DNS and WebRTC follow the proxy. Netflix and other protected video don't play in it.",
+  abs:
+    "A free Chromium build that changes the device inside the browser itself, so a page finds no added scripts. Each profile gets its own CPU cores, memory and way of drawing, the same at every start; a bound Chrome fingerprint sets cores, memory and graphics card instead. Timezone, language, geolocation, DNS and WebRTC follow the proxy. Made by one developer, not signed, and its changes are not public.",
   // Measured 2026-09-27 on GrizzEngine 149 (Bablosoft 30.2.0), headful and headless, bare and driven.
-  bas: "Bablosoft BAS build: made to run under Bablosoft's own host. Here its Intl API (date and number formatting) hangs the page, so most sites won't work. IP, DNS and WebRTC stay clean through the tunnel. Use Stealth Firefox or Google Chrome for real browsing.",
+  bas: "Bablosoft BAS build: made to run under Bablosoft's own host. Here its Intl API (date and number formatting) hangs the page, so most sites won't work. IP, DNS and WebRTC stay clean through the tunnel. Use another browser for real browsing.",
 };
 
 /** The file version from the PE version resource (VS_FIXEDFILEINFO), or null. No process spawn. */
@@ -84,38 +93,32 @@ function playwrightBuilds() {
     return out;
   }
   for (const n of names) {
-    let m = n.match(/^chromium-(\d+)$/); // not chromium_headless_shell: not a full browser
-    if (m) {
-      const exe = ["chrome-win64", "chrome-win"].map((d) => path.join(dir, n, d, "chrome.exe")).find((p) => fs.existsSync(p));
-      if (exe) out.push({ id: `pw-chromium-${m[1]}`, label: "Playwright Chromium", family: "chromium", path: exe });
-    }
-    m = n.match(/^firefox-(\d+)$/);
-    if (m && fs.existsSync(path.join(dir, n, "firefox", "firefox.exe"))) {
-      out.push({ id: `pw-firefox-${m[1]}`, label: "Playwright Firefox", family: "firefox", path: path.join(dir, n, "firefox", "firefox.exe") });
-    }
+    const m = n.match(/^chromium-(\d+)$/); // not chromium_headless_shell: not a full browser
+    if (!m) continue;
+    const exe = ["chrome-win64", "chrome-win"].map((d) => path.join(dir, n, d, "chrome.exe")).find((p) => fs.existsSync(p));
+    if (exe) out.push({ id: `pw-chromium-${m[1]}`, label: "Playwright Chromium", path: exe });
   }
   return out;
 }
 
-function entry({ id, name, family, path: exe, version, ...extra }) {
-  const kind = family === "chromium" ? "chromium" : "firefox-manual";
+function entry({ id, name, path: exe, version, ...extra }) {
   return {
     id,
     name,
-    family,
-    kind,
+    family: "chromium",
+    kind: "chromium",
     path: exe,
     version: version === undefined ? fileVersion(exe) : version,
-    automation: kind !== "firefox-manual",
-    installed: fs.existsSync(exe),
+    automation: true,
+    installed: Boolean(exe) && fs.existsSync(exe),
     // Which fingerprint dumps (fingerprint.js browserName) the engine applies.
-    fingerprintBrowsers: kind === "chromium" ? ["Chrome"] : [],
-    note: NOTES[kind],
+    fingerprintBrowsers: ["Chrome"],
+    note: NOTES.chromium,
     ...extra,
   };
 }
 
-const ENGINE_EXES = ["chrome.exe", "chromium.exe", "worker.exe", "msedge.exe", "brave.exe", "firefox.exe"];
+const ENGINE_EXES = ["chrome.exe", "chromium.exe", "worker.exe"];
 const cmpVersion = (a, b) => {
   const x = a.split(".").map(Number), y = b.split(".").map(Number);
   for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) - (y[i] || 0);
@@ -127,11 +130,12 @@ const cmpVersion = (a, b) => {
  * from the name, "GrizzEngine" -> "grizz"), its highest version folder holding a browser wins.
  */
 function engineFolders() {
-  const dir = path.join(appDataDir(), "engines");
+  const dir = downloads.enginesDir();
+  const own = new Set(downloads.CATALOG.map((b) => b.folder)); // downloaded(): listed below
   const out = [];
   let names = [];
   try {
-    names = fs.readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name);
+    names = fs.readdirSync(dir, { withFileTypes: true }).filter((d) => d.isDirectory() && !own.has(d.name)).map((d) => d.name);
   } catch {
     return out;
   }
@@ -145,11 +149,10 @@ function engineFolders() {
     }
     for (const v of versions) {
       const vdir = path.join(dir, name, v);
-      const family = fs.existsSync(path.join(vdir, "chrome.dll")) ? "chromium" : fs.existsSync(path.join(vdir, "xul.dll")) ? "firefox" : null;
       const exe = ENGINE_EXES.map((e) => path.join(vdir, e)).find((p) => fs.existsSync(p));
       // Bablosoft BAS builds ship their browser as worker.exe beside their Proxy.dll.
       const bas = /worker\.exe$/i.test(exe || "") && fs.existsSync(path.join(vdir, "Proxy.dll"));
-      if (family && exe) found.push({ family, path: exe, version: fileVersion(exe) || v, bas });
+      if (exe && fs.existsSync(path.join(vdir, "chrome.dll"))) found.push({ path: exe, version: fileVersion(exe) || v, bas });
     }
     if (!found.length) continue;
     found.sort((a, b) => cmpVersion(b.version, a.version));
@@ -158,6 +161,21 @@ function engineFolders() {
     out.push(entry({ id: slug, name, ...best, engineFolder: true, versions: found.map((f) => f.version), ...(bas && { note: NOTES.bas, limited: true }) }));
   }
   return out;
+}
+
+/** The browsers the panel downloads (browser_downloads.js), there or not. */
+function downloaded() {
+  return downloads.CATALOG.map((b) =>
+    entry({
+      id: b.id,
+      name: b.name,
+      kind: b.kind,
+      path: downloads.exeOf(b),
+      version: b.version,
+      note: NOTES[b.id],
+      download: { bytes: b.bytes, unpacked: b.unpacked, progress: downloads.progress(b.id) },
+    })
+  );
 }
 
 async function detectInstalled() {
@@ -170,7 +188,7 @@ async function detectInstalled() {
   const found = new Map();
   for (const p of candidates) {
     const k = KNOWN.find((x) => p.toLowerCase().endsWith(x.tail.toLowerCase()));
-    if (k && !found.has(k.id) && fs.existsSync(p)) found.set(k.id, entry({ id: k.id, name: k.name, family: k.family, path: p }));
+    if (k && !found.has(k.id) && fs.existsSync(p)) found.set(k.id, entry({ id: k.id, name: k.name, path: p }));
   }
   const out = KNOWN.map((k) => found.get(k.id)).filter(Boolean);
   for (const b of playwrightBuilds()) {
@@ -225,14 +243,11 @@ function updateCustom(fn) {
   });
 }
 
-const CHROMIUM_EXES = /^(chrome|chromium|msedge|brave|thorium|vivaldi|opera|yandex|cent_browser|iridium|supermium|ungoogled-chromium)\.exe$/i;
-const FIREFOX_EXES = /^(firefox|camoufox|librewolf|waterfox|floorp|zen|mullvadbrowser|palemoon|mercury)\.exe$/i;
+const CHROMIUM_EXES = /^(chrome|chromium|thorium|vivaldi|opera|yandex|cent_browser|iridium|supermium|ungoogled-chromium)\.exe$/i;
 
-/** "chromium" | "firefox" from the exe name, else from the engine DLL next to it (or in a version folder). */
-function familyOf(exe) {
-  const base = path.basename(exe);
-  if (CHROMIUM_EXES.test(base)) return "chromium";
-  if (FIREFOX_EXES.test(base)) return "firefox";
+/** Whether it is a Chromium: by the exe name, else by the engine DLL next to it (or in a version folder). */
+function isChromium(exe) {
+  if (CHROMIUM_EXES.test(path.basename(exe))) return true;
   const dir = path.dirname(exe);
   const has = (dll) => {
     if (fs.existsSync(path.join(dir, dll))) return true;
@@ -243,9 +258,7 @@ function familyOf(exe) {
       return false;
     }
   };
-  if (has("xul.dll")) return "firefox";
-  if (has("chrome.dll") || has("msedge.dll")) return "chromium";
-  return null;
+  return has("chrome.dll");
 }
 
 const bad = (msg, status = 400) => Object.assign(new Error(msg), { status });
@@ -262,8 +275,7 @@ async function addCustom({ path: raw, name } = {}) {
     throw bad(`no file at ${exe}`);
   }
   if (!st.isFile()) throw bad(`${exe} is not a file`);
-  const family = familyOf(exe);
-  if (!family) throw bad(`can't tell whether ${path.basename(exe)} is a Chromium or a Firefox build`);
+  if (!isChromium(exe)) throw bad(`${path.basename(exe)} is not a Chromium browser`);
   const version = fileVersion(exe);
   if (!version) throw bad(`${path.basename(exe)} carries no version information — is it a browser?`);
 
@@ -277,7 +289,7 @@ async function addCustom({ path: raw, name } = {}) {
   let id = `custom-${slug}`;
   for (let n = 2; taken.has(id); n++) id = `custom-${slug}-${n}`;
 
-  await updateCustom((custom) => [...custom, { id, name: label, family, path: exe }]);
+  await updateCustom((custom) => [...custom, { id, name: label, path: exe }]);
   return (await list()).find((b) => b.id === id);
 }
 
@@ -305,20 +317,27 @@ function detected() {
   return inflight;
 }
 
-/** Stealth Firefox first, then what is installed, then the user's custom builds. */
 /**
- * What the panel offers: Stealth Firefox, builds in the engines folder (GrizzEngine), Firefox
- * builds (manual only) and the user's own custom builds. An installed Chrome, Edge or Brave and
- * Playwright's Chromium are detected but NOT offered: on those every profile shares the machine's
- * canvas, GPU and fonts, so they are the same device to a detector however the proxy changes.
- * A profile that already names one still launches — `everyBrowser()` keeps resolving it.
+ * What the panel offers: the installed Chrome, the browsers it can download, builds in the
+ * engines folder and the user's own custom builds. Chromium only: the owner had Edge, Brave, every
+ * Firefox, Stealth Firefox and GrizzEngine (Bablosoft, `limited`) removed on 2026-12-27, and then obscura and CloakBrowser.
  */
-const OFFERED = (b) => b.builtin || b.custom || b.engineFolder || b.kind === "firefox-manual";
+const OFFERED = (b) => b.id === "chrome" || b.custom || b.download || (b.engineFolder && !b.limited);
+
+/** The browser for new profiles when Settings names none (or a removed one). */
+function fallbackBrowser() {
+  const own = downloads.CATALOG[0];
+  if (fs.existsSync(downloads.exeOf(own))) return own.id;
+  const roots = [process.env.ProgramFiles, process.env["ProgramFiles(x86)"], process.env.LOCALAPPDATA].filter(Boolean);
+  return roots.some((r) => fs.existsSync(path.join(r, KNOWN[0].tail))) ? "chrome" : own.id;
+}
 
 /** Everything found, offered or not: ids on existing profiles must keep resolving. */
 async function everyBrowser() {
-  const custom = readCustom().map((c) => entry({ id: c.id, name: c.name, family: c.family, path: c.path, custom: true }));
-  return [stealthEntry(), ...(await detected()), ...custom];
+  const custom = readCustom()
+    .filter((c) => c.family !== "firefox") // added before 2026-12-27
+    .map((c) => entry({ id: c.id, name: c.name, path: c.path, custom: true }));
+  return [stealthEntry(), ...downloaded(), ...(await detected()), ...custom];
 }
 
 async function list() {
@@ -329,12 +348,14 @@ async function find(id) {
   return (await everyBrowser()).find((b) => b.id === id) || null;
 }
 
-/** A readable name even for a browser that has disappeared ("Brave", "chrome-beta"). */
+/** A readable name even for a browser that has disappeared ("Brave", "Chrome Beta"). */
 function nameOf(id) {
   if (id === DEFAULT_BROWSER) return "Stealth Firefox";
   return (
     KNOWN.find((k) => k.id === id)?.name ||
+    downloads.CATALOG.find((b) => b.id === id)?.name ||
     readCustom().find((c) => c.id === id)?.name ||
+    REMOVED.find(([re]) => re.test(id))?.[1] ||
     cached?.value?.find((b) => b.id === id)?.name ||
     String(id)
   );
@@ -349,4 +370,4 @@ async function validId(id) {
   return b.id;
 }
 
-module.exports = { DEFAULT_BROWSER, CUSTOM_FILE, list, everyBrowser, find, nameOf, validId, addCustom, removeCustom, fileVersion, familyOf };
+module.exports = { DEFAULT_BROWSER, fallbackBrowser, CUSTOM_FILE, list, everyBrowser, find, nameOf, validId, addCustom, removeCustom, fileVersion };

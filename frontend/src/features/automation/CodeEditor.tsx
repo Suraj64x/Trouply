@@ -53,7 +53,7 @@ export const CodeEditor: React.FC<{
         onScroll={sync}
         readOnly={readOnly}
         aria-label="Script code"
-        title="Tab indents · Esc then Tab leaves the editor"
+        title="Tab indents. Esc, then Tab leaves the editor."
         onFocus={onFocus}
       />
     </div>

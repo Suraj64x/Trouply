@@ -18,9 +18,9 @@ export const StatusDot: React.FC<{ check: ProxyCheck | null; busy?: boolean }> =
     h === 'unchecked'
       ? 'Not checked yet'
       : h === 'ok'
-        ? `Working · checked ${ago(check!.at)}`
+        ? `Working, checked ${ago(check!.at)}`
         : h === 'failed'
-          ? `Failed: ${check!.error || 'unreachable'} · ${ago(check!.at)}`
+          ? `Failed: ${check!.error || 'unreachable'}, ${ago(check!.at)}`
           : `Last checked ${ago(check!.at)} (${check!.ok ? 'worked' : 'failed'}), check again`;
   return <span className={`px-dot ${h}`} role="img" aria-label={title} title={title} />;
 };
@@ -171,13 +171,13 @@ export const AddDialog: React.FC<{ onClose: () => void; onAdded: (ids: string[],
                 <b>{adding}</b> new
                 {dupes > 0 && (
                   <>
-                    {' · '}
+                    {', '}
                     <b>{dupes}</b> already in the library
                   </>
                 )}
                 {bad > 0 && (
                   <>
-                    {' · '}
+                    {', '}
                     <b className="px-err">{bad}</b> {bad === 1 ? 'error' : 'errors'}
                   </>
                 )}
@@ -197,7 +197,7 @@ export const AddDialog: React.FC<{ onClose: () => void; onAdded: (ids: string[],
                       ? r.error?.replace(/^invalid proxy "[^"]*" — (expected .*)?/, '') || 'not a proxy line'
                       : r.duplicate
                         ? 'duplicate'
-                        : `${r.proxy!.scheme.toUpperCase()}${r.proxy!.name ? ` · ${r.proxy!.name}` : ''}${r.proxy!.changeIpUrl ? ' · change-IP' : ''}`}
+                        : `${r.proxy!.scheme.toUpperCase()}${r.proxy!.name ? `, ${r.proxy!.name}` : ''}${r.proxy!.changeIpUrl ? ', change-IP' : ''}`}
                   </span>
                 </li>
               ))}
@@ -493,7 +493,7 @@ export const AssignDialog: React.FC<{ profileIds: string[]; proxyIds?: string[];
                               {r.proxy.host}:{r.proxy.port}
                             </span>
                             <span className="sub">
-                              {[r.proxy.name, r.proxy.scheme.toUpperCase(), r.proxy.check?.ip].filter(Boolean).join(' · ')}
+                              {[r.proxy.name, r.proxy.scheme.toUpperCase(), r.proxy.check?.ip].filter(Boolean).join(', ')}
                             </span>
                           </span>
                         </div>

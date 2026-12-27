@@ -1,19 +1,18 @@
 import React, { useState } from 'react';
-import { AppWindow, CircleAlert, FolderOpen, Loader2, Plus, Star, Trash2 } from 'lucide-react';
-import { useApp } from '../../app-context';
+import { AppWindow, CircleAlert, Download, FolderOpen, Loader2, Plus, Star, Trash2, X } from 'lucide-react';
+import { useApp, useEvent } from '../../app-context';
 import { Menu, Picker, useUI, type PickerOption } from '../../ui';
-import { DEFAULT_ENGINE, browsersApi, kindLabel, refreshBrowsers, useBrowsers, type BrowserEntry } from './store';
+import { DEFAULT_ENGINE, browsersApi, kindLabel, refreshBrowsers, setDownload, size, useBrowsers, type BrowserEntry, type DownloadEvent } from './store';
 
 const GROUPS: Array<{ label: string; test: (b: BrowserEntry) => boolean }> = [
-  { label: 'Stealth', test: (b) => b.kind === 'stealth' || b.kind === 'camoufox' },
+  { label: 'Stealth', test: (b) => ['stealth', 'abs'].includes(b.kind) },
   { label: 'Chromium', test: (b) => b.kind === 'chromium' },
-  { label: 'Firefox · manual only', test: (b) => b.kind === 'firefox-manual' },
 ];
 
 const hintOf = (b: BrowserEntry) =>
   [b.version && !b.name.includes(b.version) ? b.version : '', b.installed ? '' : 'not installed', b.limited ? 'limited' : '']
     .filter(Boolean)
-    .join(' · ');
+    .join(', ');
 
 /**
  * The engine picker for a profile: grouped, with what the chosen engine does underneath.
@@ -100,6 +99,67 @@ export const BulkBrowser: React.FC<{ ids: string[]; running: number }> = ({ ids,
   );
 };
 
+/** What a browser the panel can download offers: the download, how far it is, or its deletion. */
+const DownloadControl: React.FC<{ b: BrowserEntry }> = ({ b }) => {
+  const { toast, confirm } = useUI();
+  const [busy, setBusy] = useState(false);
+  if (!b.download) return null;
+  const { bytes, unpacked, progress } = b.download;
+  const call = async (fn: (id: string) => Promise<unknown>) => {
+    setBusy(true);
+    try {
+      await fn(b.id);
+      await refreshBrowsers();
+    } catch (err: any) {
+      toast('error', err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (progress) {
+    const pct = Math.floor((progress.done / progress.total) * 100);
+    return (
+      <span className="eng-dl" role="status">
+        <Loader2 size={13} className="spin" />
+        {progress.state === 'download' ? (
+          <>
+            <progress value={progress.done} max={progress.total} aria-label={`Downloading ${b.name}`} />
+            <span className="eng-pct">{pct}%</span>
+            <button className="icon-btn xs" onClick={() => call(browsersApi.uninstall)} disabled={busy} aria-label={`Stop downloading ${b.name}`} data-tip="Stop">
+              <X size={13} />
+            </button>
+          </>
+        ) : progress.state === 'check' ? (
+          'Checking…'
+        ) : (
+          'Unpacking…'
+        )}
+      </span>
+    );
+  }
+  if (!b.installed) {
+    return (
+      <button className="btn xs" onClick={() => call(browsersApi.install)} disabled={busy}>
+        <Download size={12} /> Download {size(bytes)}
+      </button>
+    );
+  }
+  const remove = async () => {
+    const ok = await confirm({
+      title: `Delete ${b.name}?`,
+      body: `Frees ${size(unpacked)}. Its profiles keep their data and work again once you download it again.`,
+      confirmLabel: 'Delete',
+      danger: true,
+    });
+    if (ok) await call(browsersApi.uninstall);
+  };
+  return (
+    <button className="icon-btn xs danger" onClick={remove} disabled={busy} aria-label={`Delete ${b.name}`} data-tip="Delete">
+      <Trash2 size={13} />
+    </button>
+  );
+};
+
 /** Settings → Browsers: every engine, the default for new profiles, and custom builds. */
 export const EnginesSection: React.FC = () => {
   const { data, error } = useBrowsers();
@@ -108,7 +168,14 @@ export const EnginesSection: React.FC = () => {
   const [path, setPath] = useState('');
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
-  const defaultId = (app?.defaultBrowser as string | undefined) || data?.default || DEFAULT_ENGINE;
+  const defaultId = data?.default || (app?.defaultBrowser as string | undefined) || DEFAULT_ENGINE;
+  useEvent('browsers', (e: DownloadEvent) => {
+    const name = data?.browsers.find((b) => b.id === e.id)?.name || e.id;
+    if (e.state === 'download' || e.state === 'check' || e.state === 'unpack') return setDownload(e.id, e);
+    if (e.state === 'done') toast('success', `${name} is ready`);
+    if (e.state === 'error') toast('error', `${name} was not installed: ${e.error}`);
+    refreshBrowsers();
+  });
   const usage = (id: string) => sessions.filter((s) => (s.browser || DEFAULT_ENGINE) === id).length;
 
   const add = async (e: React.FormEvent) => {
@@ -159,9 +226,8 @@ export const EnginesSection: React.FC = () => {
   return (
     <div className="eng">
       <p className="hint">
-        Each profile runs on one of these. Stealth Firefox is the original engine; Chromium profiles use a real Chromium build with the
-        proxy, timezone, language, DNS and WebRTC aligned. Every engine reaches its proxy through a local tunnel: the browser never
-        holds the proxy password, and when the proxy fails nothing goes out directly. New profiles start on the default.
+        Each profile runs on one of these, as a device of its own, and follows its proxy with timezone, language, DNS and WebRTC. Every browser reaches its proxy through a local tunnel: the browser never holds the
+        proxy password, and when the proxy fails nothing goes out directly. New profiles start on the default.
       </p>
       <ul className="eng-list">
         {data.browsers.map((b) => {
@@ -185,11 +251,12 @@ export const EnginesSection: React.FC = () => {
                     </span>
                   )}
                 </div>
-                {b.path && (
+                {b.path && b.installed && (
                   <span className="eng-path mono" title={b.path}>
                     {b.path}
                   </span>
                 )}
+                {!b.installed && b.note && <span className="eng-about">{b.note}</span>}
                 {b.limited && b.note && <span className="eng-note">{b.note}</span>}
               </div>
               <span className="eng-usage dim">{n ? `${n} profile${n > 1 ? 's' : ''}` : ''}</span>
@@ -198,6 +265,7 @@ export const EnginesSection: React.FC = () => {
                   Make default
                 </button>
               )}
+              <DownloadControl b={b} />
               {b.custom && (
                 <button className="icon-btn xs danger" onClick={() => remove(b)} aria-label={`Remove ${b.name}`} data-tip="Remove">
                   <Trash2 size={13} />
@@ -212,7 +280,7 @@ export const EnginesSection: React.FC = () => {
           <FolderOpen size={14} />
           <input
             className="input mono"
-            placeholder="Path to chrome.exe, worker.exe or firefox.exe of another build"
+            placeholder="Path to chrome.exe of another Chromium build"
             value={path}
             onChange={(e) => setPath(e.target.value)}
             aria-label="Browser executable path"

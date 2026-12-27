@@ -14,7 +14,7 @@ export const LeakCheckHost: React.FC = () => {
 type Entry = { state: 'waiting' | 'running' | 'done' | 'error'; result?: LeakResult; error?: string };
 
 const VERDICT: Record<LeakResult['verdict'], { label: string; cls: string }> = {
-  clean: { label: 'No leaks', cls: 'live' },
+  clean: { label: 'All good', cls: 'live' },
   check: { label: 'Check warnings', cls: 'warn' },
   leak: { label: 'Leaking', cls: 'error' },
 };
@@ -25,10 +25,12 @@ const STATUS_ICON: Record<LeakRow['status'], React.ReactNode> = {
   warn: <CircleAlert size={14} className="lk-warn" />,
 };
 
-const reportText = (id: string, r: LeakResult) =>
-  [`${id} — ${VERDICT[r.verdict].label} (${new Date(r.at).toLocaleString()})`, ...r.rows.map((x) => `${x.status.toUpperCase().padEnd(4)}  ${x.label.padEnd(18)} ${x.value}${x.note ? `  (${x.note})` : ''}`)].join('\n');
+const passed = (r: LeakResult) => `${r.rows.filter((x) => x.status === 'pass').length}/${r.rows.length}`;
 
-/** Checks each running profile in turn: what sites see against this machine's real IPs and DNS. */
+const reportText = (id: string, r: LeakResult) =>
+  [`${id}: ${VERDICT[r.verdict].label}, ${passed(r)} passed (${new Date(r.at).toLocaleString()})`, ...r.rows.map((x) => `${x.status.toUpperCase().padEnd(4)}  ${x.label.padEnd(18)} ${x.value}${x.note ? `  (${x.note})` : ''}`)].join('\n');
+
+/** Checks each running profile in turn: what sites see against this machine's real IPs and DNS, and against its last check. */
 const LeakCheckDialog: React.FC<{ ids: string[]; onClose: () => void }> = ({ ids, onClose }) => {
   const { sessions } = useApp();
   const [entries, setEntries] = useState<Record<string, Entry>>(() => Object.fromEntries(ids.map((id) => [id, { state: 'waiting' }])));
@@ -66,8 +68,8 @@ const LeakCheckDialog: React.FC<{ ids: string[]; onClose: () => void }> = ({ ids
 
   return (
     <Modal
-      title={ids.length > 1 ? `Leak check · ${ids.length} profiles` : 'Leak check'}
-      width={720}
+      title={ids.length > 1 ? `Profile check, ${ids.length} profiles` : 'Profile check'}
+      width={760}
       onClose={onClose}
       footer={
         <>
@@ -83,7 +85,7 @@ const LeakCheckDialog: React.FC<{ ids: string[]; onClose: () => void }> = ({ ids
       }
     >
       <p className="hint lk-intro">
-        What sites see from each profile, compared with this computer’s own IP and DNS. Takes about 15 seconds per profile.
+        What sites see: your real IP must stay hidden, and the profile must look like the same device every time. About 10 seconds per profile.
       </p>
       <div className="lk-list">
         {ids.map((id) => {
@@ -92,7 +94,7 @@ const LeakCheckDialog: React.FC<{ ids: string[]; onClose: () => void }> = ({ ids
           return (
             <section key={id} className="lk-card" aria-busy={e.state === 'running'}>
               <header className="lk-head">
-                <Avatar s={{ id, color: s?.color }} size={24} />
+                <Avatar s={s ?? { id }} size={26} />
                 <b className="lk-name" title={id}>
                   {id}
                 </b>
@@ -103,7 +105,7 @@ const LeakCheckDialog: React.FC<{ ids: string[]; onClose: () => void }> = ({ ids
                   </span>
                 )}
                 {e.state === 'waiting' && <span className="dim">Waiting</span>}
-                {e.result && <span className={`badge ${VERDICT[e.result.verdict].cls}`}>{VERDICT[e.result.verdict].label}</span>}
+                {e.result && <span className={`badge ${VERDICT[e.result.verdict].cls}`}>{VERDICT[e.result.verdict].label} {passed(e.result)}</span>}
                 {e.result && <CopyButton value={reportText(id, e.result)} label={`Copy ${id}'s report`} />}
               </header>
               {e.state === 'error' && (
@@ -143,10 +145,10 @@ const LeakCheckDialog: React.FC<{ ids: string[]; onClose: () => void }> = ({ ids
 export const LeakCheckButton: React.FC<{ id: string; variant: 'menu' | 'icon' }> = ({ id, variant }) =>
   variant === 'menu' ? (
     <button onClick={() => openLeakCheck([id])}>
-      <ShieldCheck size={12} /> Leak check…
+      <ShieldCheck size={12} /> Profile check…
     </button>
   ) : (
-    <button className="icon-btn xs" onClick={() => openLeakCheck([id])} aria-label={`Leak check ${id}`} data-tip="Leak check">
+    <button className="icon-btn xs" onClick={() => openLeakCheck([id])} aria-label={`Profile check ${id}`} data-tip="Profile check">
       <ShieldCheck size={14} />
     </button>
   );

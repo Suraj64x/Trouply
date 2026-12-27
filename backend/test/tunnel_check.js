@@ -418,6 +418,20 @@ async function main() {
     await t.close();
   }
 
+  // Ads and trackers: refused before the upstream hears of them; the rest goes through.
+  {
+    const { isTracker } = require("../src/trackers.js");
+    check("trackers: a listed host and what is under it, not what looks like it", ["doubleclick.net", "Stats.G.DoubleClick.net.", "cdn.segment.com"].every(isTracker) && !["notdoubleclick.net", "doubleclick.net.evil.test", "segment.com", "google.com", "net", "127.0.0.1", ""].some(isTracker));
+    const t = await startTunnel(UP.socks5, { ...opts, block: isTracker });
+    const asked = s5Log.length;
+    const c = await tunnelConnect(t.port, "stats.g.doubleclick.net:443");
+    const p = await plainGet(t.port, "http://www.google-analytics.com/collect");
+    check("trackers: CONNECT and plain http get a 403, the proxy hears nothing", c.status === 403 && p.status === 403 && s5Log.length === asked && t.stats().lastError === null, [c.head, p, t.stats()]);
+    const ok = await getOverTunnel(t.port, T, "/not-a-tracker");
+    check("trackers: other hosts still go through", ok.body === "hello /not-a-tracker", ok);
+    await t.close();
+  }
+
   // A silent proxy: connectVia gives up at its timeout and closes the socket.
   {
     const t0 = Date.now();

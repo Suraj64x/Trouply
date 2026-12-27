@@ -2,9 +2,8 @@
 // through the same RPC checks rpc_check.js runs on Firefox (plus close_tab); a Chrome
 // fingerprint applied coherently; a proxied launch through local fake HTTP (with auth) and
 // SOCKS5 proxies whose "internet" is served in-process (geo, language, DNS, auth, geolocation);
-// an automation script and the orchestrator path; the manual Firefox wrapper on Playwright's
-// Firefox build. Profiles live under os.tmpdir(); nothing under data/ is touched except the
-// workers' cookie dumps, removed at the end.
+// an automation script and the orchestrator path. Profiles live under os.tmpdir(); nothing under
+// data/ is touched except the workers' cookie dumps, removed at the end.
 //
 //   node backend/test/chromium_check.js
 const fs = require("fs");
@@ -34,7 +33,7 @@ Object.assign(manager, {
 const orchestrator = require(path.join(ROOT, "backend/src/orchestrator.js"));
 
 const SCRATCH = path.join(os.tmpdir(), "qa-chromium-check");
-const IDS = ["qa-chromium-ops", "qa-chromium-fp", "qa-chromium-http", "qa-chromium-socks", "qa-chromium-orch", "qa-firefox-manual", "qa-chromium-gone", "qa-chromium-grizz"];
+const IDS = ["qa-chromium-ops", "qa-chromium-fp", "qa-chromium-http", "qa-chromium-socks", "qa-chromium-orch", "qa-chromium-gone", "qa-chromium-grizz"];
 const results = [];
 const check = (name, ok, detail = "") => results.push({ name, ok: !!ok, detail });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -111,6 +110,7 @@ const socksAuth = net.createServer((c) => {
 });
 const listen = (s) => new Promise((r) => s.listen(0, "127.0.0.1", r));
 
+let major = ""; // of the installed Chrome, which updates itself
 async function opsChecks() {
   const initFile = path.join(SCRATCH, "init.json");
   fs.writeFileSync(initFile, JSON.stringify([scripts.wrapInit({ name: "t", match: "data:*", code: "window.__smpAutoRan = (window.__smpAutoRan || 0) + 1;" })]));
@@ -193,8 +193,9 @@ async function opsChecks() {
   check("window op refuses headless", /no browser window found/.test(err || ""), err);
 
   const ua = await handle.rpc("eval", { code: "navigator.userAgent" });
-  check("headless UA does not say HeadlessChrome", /Chrome\/153\./.test(ua) && !/Headless/.test(ua), ua);
-  check("headless screen is not 800x600", (await handle.rpc("eval", { code: "screen.width + 'x' + screen.height" })) === "1920x1080");
+  check("headless UA does not say HeadlessChrome", ua.includes(`Chrome/${major}.`) && !/Headless/.test(ua), ua);
+  const scr = await handle.rpc("eval", { code: "({ w: screen.width, h: screen.height, avail: screen.availHeight, outer: [outerWidth, outerHeight] })" });
+  check("headless has this PC's screen, not 800x600: a taskbar, and a window that fills the rest", scr.w >= 1024 && scr.avail < scr.h && scr.outer[0] === scr.w && scr.outer[1] === scr.avail, JSON.stringify(scr));
   check("no navigator.webdriver", (await handle.rpc("eval", { code: "navigator.webdriver" })) === false);
 
   // Automation mode through the real Node wrapper (page proxy -> rpc with pageId pinning).
@@ -242,7 +243,7 @@ async function fingerprintChecks() {
       illegal: (() => { try { Navigator.prototype.deviceMemory; return 'no throw'; } catch (e) { return e.constructor.name; } })(),
       frame: window.__frame };
   }` });
-  check("fp: real major version kept (153), never the dump's 141", /Chrome\/153\./.test(s.ua) && s.brands.some((b) => b.brand === "Google Chrome" && b.version === "153") && !s.brands.some((b) => b.brand === "Brave"), JSON.stringify(s.brands));
+  check("fp: real major version kept, never the dump's 141", s.ua.includes(`Chrome/${major}.`) && s.brands.some((b) => b.brand === "Google Chrome" && b.version === major) && !s.brands.some((b) => b.brand === "Brave"), JSON.stringify(s.brands));
   check("fp: OS client hints from the dump (platformVersion 10.0.0)", s.pv === "10.0.0" && s.platform === "Win32", s.pv);
   check("fp: hardwareConcurrency / deviceMemory", s.hc === 6 && s.dm === 4, `${s.hc}/${s.dm}`);
   check("fp: screen, availHeight, devicePixelRatio (headless)", s.sw === 1600 && s.sh === 900 && s.ah === 860 && s.dpr === 1.25, `${s.sw}x${s.sh} avail ${s.ah} dpr ${s.dpr}`);
@@ -251,7 +252,43 @@ async function fingerprintChecks() {
   check("fp: patched functions still look native", s.glStr === null || (s.glStr === "function getParameter() { [native code] }" && s.tsStr === "function toString() { [native code] }" && s.dmGetter === "function get deviceMemory() { [native code] }"), `${s.glStr} | ${s.dmGetter}`);
   check("fp: wrong receiver still throws Illegal invocation", s.illegal === "TypeError", s.illegal);
   check("fp: a cross-site iframe (own process) gets the same patches", s.frame && s.frame.hc === 6 && (s.frame.r === null || s.frame.r === fingerprint.webgl.renderer), JSON.stringify(s.frame));
+  const [page, worker] = await h.rpc("eval", { code: `async () => {
+    const card = async () => { const g = new OffscreenCanvas(1, 1).getContext('webgl'); const a = await navigator.gpu?.requestAdapter();
+      return JSON.stringify([navigator.hardwareConcurrency, navigator.deviceMemory, navigator.userAgent, g && g.getParameter(0x9246), a && a.info.vendor, a && a.info.architecture]); };
+    const w = new Worker(URL.createObjectURL(new Blob(['(' + card + ')().then(postMessage)'])));
+    return [await card(), await new Promise((r) => { w.onmessage = (e) => r(e.data); setTimeout(() => r('no answer'), 9000); })];
+  }` });
+  check("fp: a worker names the same card (WebGL, WebGPU), cores and memory as its page", page === worker && (!/ampere|turing|gcn|xe/.test(page) || /ampere/.test(page)), `${page} <> ${worker}`);
   await h.close();
+}
+
+/** The page the device is read on fails to open at first (a busy PC): the profile must not show this PC's own. */
+async function lateIdentityCheck() {
+  const src = path.resolve(__dirname, "..", "src");
+  const file = path.join(__dirname, "late_identity.tmp.py"); // on the project's drive: `script` is relative to src
+  fs.writeFileSync(file, `import sys
+sys.path.insert(0, ${JSON.stringify(src)})
+import chromium_worker as m
+real = m.ChromiumWorker.cdp
+async def cdp(self, method, session=None, **p):
+    if method == "Target.createTarget" and p.get("hidden"): p["url"] = "http://127.0.0.1:9/"
+    return await real(self, method, session, **p)
+m.ChromiumWorker.cdp = cdp
+m.main()
+`);
+  const { ENGINES } = require("../src/worker_runner.js");
+  const script = ENGINES.chromium.script;
+  ENGINES.chromium.script = path.relative(src, file);
+  try {
+    const h = await launchWorker(rec("qa-chromium-late", { fingerprint: { userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36", platform: "Win32", hardwareConcurrency: 6 } }), { headless: true });
+    const s = await h.rpc("eval", { code: "[navigator.hardwareConcurrency, navigator.userAgent]" });
+    check("a start on a busy PC still gives the profile its own device", s[0] === 6 && !/Headless/.test(s[1]), JSON.stringify(s));
+    await h.close();
+    await h.exited;
+  } finally {
+    ENGINES.chromium.script = script;
+    fs.rmSync(file, { force: true });
+  }
 }
 
 async function proxyChecks() {
@@ -334,10 +371,10 @@ async function orchestratorChecks() {
   check("stop -> session:closed closedByUser", ce?.closedByUser === true && ce.status === "success", JSON.stringify(ce));
 }
 
-async function engineFolderChecks(list) {
-  const g = list.find((b) => b.id === "grizz");
+async function engineFolderChecks(list, every) {
+  const g = every.find((b) => b.id === "grizz");
   if (!g) return check("engines folder: GrizzEngine (skipped: not installed)", true);
-  check("engines folder: GrizzEngine listed as a chromium engine", g.name === "GrizzEngine" && g.kind === "chromium" && /worker\.exe$/i.test(g.path) && g.version, `${g.version}`);
+  check("engines folder: GrizzEngine not offered, still resolved as a chromium engine", !list.some((b) => b.id === "grizz") && g.name === "GrizzEngine" && g.kind === "chromium" && /worker\.exe$/i.test(g.path) && g.version, `${g.version}`);
   const h = await launchWorker(rec("qa-chromium-grizz", { browser: "grizz" }), { headless: true, url: PAGE });
   const info = await h.rpc("info");
   const ua = await h.rpc("eval", { code: "navigator.userAgent" });
@@ -349,31 +386,6 @@ async function engineFolderChecks(list) {
   check("GrizzEngine: closed", h.process.exitCode !== null);
 }
 
-async function manualFirefoxChecks(list) {
-  const pw = list.find((b) => /^pw-firefox-/.test(b.id));
-  if (!pw) return check("manual Firefox wrapper (Playwright Firefox build)", false, "no Playwright Firefox build found");
-  const r = rec("qa-firefox-manual", { browser: pw.id, proxy: { scheme: "http", host: "127.0.0.1", port: 9, username: "u", password: "p" } });
-  const t0 = Date.now();
-  const h = await launchWorker(r, { headless: true });
-  check("manual Firefox wrapper ready (headless Playwright Firefox)", /firefox_manual\.py$/.test(h.process.spawnargs[3]), `${Date.now() - t0} ms`);
-  let err = null;
-  try { await h.rpc("eval", { code: "1" }); } catch (e) { err = e.message; }
-  check("manual wrapper refuses every op", /manual-only: scripts, warm-up and broadcast need Stealth Firefox or a Chromium browser/.test(err || ""), err);
-  err = null;
-  try { await h.rpc("close_tab", { pageId: 1 }); } catch (e) { err = e.message; }
-  check("manual wrapper refuses close_tab too", /manual-only/.test(err || ""), err);
-  const userJs = fs.readFileSync(path.join(SCRATCH, "qa-firefox-manual", "user.js"), "utf8");
-  check("user.js: proxy, remote DNS, no IPv6, TRR off, WebRTC proxy-only, geo off, no telemetry, no password",
-    /"network.proxy.http", "127.0.0.1"/.test(userJs) && /"network.proxy.socks_remote_dns", true/.test(userJs) && /"network.dns.disableIPv6", true/.test(userJs) &&
-    /"network.trr.mode", 5/.test(userJs) && /"media.peerconnection.ice.proxy_only", true/.test(userJs) && /"geo.enabled", false/.test(userJs) &&
-    /"toolkit.telemetry.enabled", false/.test(userJs) && !/"p"\)|password/.test(userJs));
-  const gone = new Promise((res) => h.once("disconnected", res));
-  await h.close();
-  const reported = await Promise.race([gone, sleep(6000).then(() => "timeout")]);
-  await Promise.race([h.exited, sleep(15000)]);
-  check("manual wrapper closes and reports it", reported !== "timeout" && h.process.exitCode !== null);
-}
-
 (async () => {
   fs.rmSync(SCRATCH, { recursive: true, force: true });
   fs.mkdirSync(SCRATCH, { recursive: true });
@@ -383,12 +395,13 @@ async function manualFirefoxChecks(list) {
   try {
     const list = await browsers.list();
     const ids = list.map((b) => b.id);
-    check("detection: Stealth Firefox first, builtin", list[0].id === "stealth-firefox" && list[0].builtin && list[0].kind === "stealth");
+    check("offered: Chrome and Trouply Chromium; no Edge, Brave or Firefox", ["chrome", "trouply-chromium"].every((id) => ids.includes(id)) && !ids.some((id) => /edge|brave|firefox/.test(id)), ids.join(","));
     // Detection still finds every browser; the panel only OFFERS the engines it drives well.
     const every = await browsers.everyBrowser();
-    check("detection: Chrome, Edge, Brave found with versions", ["chrome", "edge", "brave"].every((id) => every.find((b) => b.id === id)?.version && every.find((b) => b.id === id).installed), every.map((b) => b.id).join(","));
-    check("detection: Playwright builds found (chromium driven, firefox manual)", every.some((b) => /^pw-chromium-\d+$/.test(b.id) && b.kind === "chromium") && every.some((b) => /^pw-firefox-\d+$/.test(b.id) && b.kind === "firefox-manual" && !b.automation), every.map((b) => b.id).join(","));
-    check("offered: no installed Chromium browser and no Playwright Chromium", !ids.some((id) => ["chrome", "edge", "brave"].includes(id) || /^pw-chromium-/.test(id)), ids.join(","));
+    major = String(every.find((b) => b.id === "chrome")?.version).split(".")[0];
+    check("detection: Chrome found with its version", every.find((b) => b.id === "chrome")?.version && every.find((b) => b.id === "chrome").installed, every.map((b) => b.id).join(","));
+    check("detection: Playwright's Chromium found, its Firefox not", every.some((b) => /^pw-chromium-\d+$/.test(b.id) && b.kind === "chromium") && !every.some((b) => /^pw-firefox/.test(b.id)), every.map((b) => b.id).join(","));
+    check("offered: no Playwright Chromium", !ids.some((id) => /^pw-chromium-/.test(id)), ids.join(","));
     check("detection: every entry has the documented shape", list.every((b) => ["id", "name", "family", "kind", "path", "version", "automation", "installed", "fingerprintBrowsers"].every((k) => k in b)));
     const t = Date.now();
     await browsers.list();
@@ -396,21 +409,24 @@ async function manualFirefoxChecks(list) {
 
     let err = null;
     try { await launchWorker(rec("qa-chromium-gone", { browser: "chrome-canary" }), { headless: true }); } catch (e) { err = e.message; }
-    check("a browser that is not installed rejects readably", err === "Chrome Canary is not installed any more — pick another browser for this profile", err);
+    check("a browser that is not there rejects readably", /^Chrome Canary is not (installed|available) any more — pick another browser for this profile$/.test(err), err);
+    err = null;
+    try { await launchWorker(rec("qa-chromium-gone", { browser: "edge" }), { headless: true }); } catch (e) { err = e.message; }
+    check("a profile on a removed browser says what to do", /Edge is not available any more — pick another browser for this profile/.test(err), err);
 
     await opsChecks();
     await fingerprintChecks();
+    await lateIdentityCheck();
     await proxyChecks();
     await orchestratorChecks();
-    await engineFolderChecks(list);
-    await manualFirefoxChecks(list);
+    await engineFolderChecks(list, every);
   } catch (e) {
     check("UNCAUGHT", false, e.stack);
   } finally {
     try { await orchestrator.stopAll(); } catch {}
     for (const s of [internet, httpProxy, socks, socksAuth]) s.close();
     await sleep(500);
-    fs.rmSync(SCRATCH, { recursive: true, force: true });
+    try { fs.rmSync(SCRATCH, { recursive: true, force: true, maxRetries: 20, retryDelay: 300 }); } catch (e) { console.log(`left behind: ${e.message}`); } // a browser may still be letting go
     for (const id of IDS) fs.rmSync(path.join(ROOT, "data", "cookies", `${id}.json`), { force: true });
     for (const r of results) console.log(`${r.ok ? "PASS" : "FAIL"}  ${r.name}${r.detail && (!r.ok || / ms$/.test(r.detail)) ? "  — " + r.detail : ""}`);
     console.log(`\n${results.filter((r) => r.ok).length}/${results.length} passed`);

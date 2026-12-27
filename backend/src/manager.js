@@ -1,8 +1,9 @@
 const fs = require("fs");
 const path = require("path");
-const { generateFingerprint, applyFingerprint, buildFingerprint } = require("./fingerprint");
+const { buildFingerprint, listFptFiles, inspectFingerprint } = require("./fingerprint");
 const { launchWorker, deriveSeed } = require("./worker_runner");
 const { writeFileAtomic, readJsonSafe, withFileLock } = require("./fsutil");
+const { DEFAULT_BROWSER, fallbackBrowser } = require("./browsers");
 
 // Point ROOT to the workspace root (two levels up from backend/src)
 const ROOT = path.resolve(__dirname, "..", "..");
@@ -18,17 +19,56 @@ const COOKIES_DIR = path.join(DATA_DIR, "cookies");
 const TRASH_DIR = path.join(DATA_DIR, "trash");
 const TRASH_TTL_MS = 48 * 60 * 60 * 1000;
 
-// ponytail: global lock, per-account locks if create-throughput matters
-// In-process queue plus a lock file: a second server or a test run touching the same data/
-// waits its turn instead of losing (or, before, corrupting) this one's writes.
-let lock = Promise.resolve();
-function withLock(fn) {
-  const run = lock.then(
-    () => withFileLock(STORE_PATH, fn),
-    () => withFileLock(STORE_PATH, fn)
-  );
-  lock = run.catch(() => {});
+// One lock for the whole store. In-process queue plus a lock file: a second server or a test run
+// touching the same data/ waits its turn instead of losing (or, before, corrupting) this one's writes.
+let line = Promise.resolve();
+let open = null; // the batch of changes at the end of the line that can still take more
+function inLine(fn) {
+  open = null; // a change made from here on runs after this one, not in an earlier batch
+  const run = line.then(fn);
+  line = run.catch(() => {});
   return run;
+}
+const withLock = (fn) => inLine(() => withFileLock(STORE_PATH, fn));
+
+/**
+ * Runs `fn(store)` under the lock and saves. Changes made while one waits its turn share its lock,
+ * read and write: tagging or creating a thousand profiles costs a few saves, not a thousand.
+ * `fn` may be async; it throws (to its own caller only) before it changes anything.
+ */
+function mutate(fn) {
+  return new Promise((resolve, reject) => {
+    const job = { fn, resolve, reject };
+    if (open) return open.push(job);
+    const jobs = [job];
+    inLine(async () => {
+      if (open === jobs) open = null;
+      while (jobs.length) await withFileLock(STORE_PATH, () => saveSome(jobs));
+    }).catch((err) => jobs.forEach((j) => j.reject(err)));
+    open = jobs;
+  });
+}
+
+/** One read and one write for as many `jobs` as fit in 250 ms, the most a crash can undo. */
+async function saveSome(jobs) {
+  const store = readStore();
+  const done = [];
+  const until = Date.now() + 250;
+  do {
+    const job = jobs.shift();
+    try {
+      done.push([job, await job.fn(store)]);
+    } catch (err) {
+      job.reject(err);
+    }
+    await new Promise(setImmediate); // the server answers in between
+  } while (jobs.length && Date.now() < until);
+  try {
+    if (done.length) writeStore(store);
+  } catch (err) {
+    return done.forEach(([job]) => job.reject(err));
+  }
+  for (const [job, value] of done) job.resolve(value);
 }
 
 /** Sanitises an id for lookups. Lenient on purpose: existing profiles must stay reachable. */
@@ -48,12 +88,6 @@ function newId(id) {
   if (/[. ]$/.test(sid)) throw new Error("a profile name cannot end with a dot or a space");
   if (/^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$/i.test(sid)) throw new Error(`"${sid}" is a reserved name on Windows`);
   return sid;
-}
-
-/** Windows paths are case-insensitive: "Alice" and "alice" would share one folder and cookie file. */
-function caseClash(store, sid) {
-  const lower = sid.toLowerCase();
-  return reserved(store).find((r) => r.id !== sid && r.id.toLowerCase() === lower) || null;
 }
 
 function cookiePath(id) {
@@ -102,14 +136,15 @@ function parseCsvText(text) {
   return names;
 }
 
-/** The engine for new profiles (Settings → Browsers, data/app.json); the built-in one otherwise. */
+/** The browser for new profiles (Settings → Browsers, data/app.json), else the first popular one installed. */
 function defaultBrowser() {
   try {
     const app = readJsonSafe(path.join(DATA_DIR, "app.json"), { fallback: {} });
-    return typeof app.defaultBrowser === "string" && app.defaultBrowser ? app.defaultBrowser : "stealth-firefox";
+    if (typeof app.defaultBrowser === "string" && app.defaultBrowser && app.defaultBrowser !== DEFAULT_BROWSER) return app.defaultBrowser;
   } catch {
-    return "stealth-firefox";
+    // unreadable: the fallback
   }
+  return fallbackBrowser();
 }
 
 function readStore() {
@@ -127,12 +162,28 @@ function readStore() {
   return store;
 }
 
+/**
+ * The store for reading. Everyone shares one parsed copy until the file changes (a status update
+ * used to parse it again for every running browser), so never change what this returns: see mutate().
+ */
+let seen = { key: "", store: null };
+const storeKey = () => {
+  const st = fs.statSync(STORE_PATH, { throwIfNoEntry: false });
+  return st ? `${st.ino}:${st.mtimeMs}:${st.size}` : "";
+};
+function peekStore() {
+  const key = storeKey(); // before the read: a write in between only costs another read
+  if (!key || key !== seen.key) seen = { key, store: readStore() };
+  return seen.store;
+}
+
 // A rolling copy of the last good store, for readJsonSafe to fall back on; at most once a minute.
 let lastBackup = 0;
 
 function writeStore(store) {
   const text = JSON.stringify(store, null, 2);
   writeFileAtomic(STORE_PATH, text);
+  seen = { key: storeKey(), store };
   if (Date.now() - lastBackup > 60_000) {
     lastBackup = Date.now();
     try {
@@ -141,12 +192,25 @@ function writeStore(store) {
       // the backup is best effort
     }
   }
+  sheetTimer ??= setTimeout(flushSheet, 3000).unref();
+}
+
+// updates/sessions.csv and .html are a copy to look at and edit. They follow the store within
+// seconds (writing both on every save took longer than the save), except over someone's edits:
+// those stay until syncSheetEdits has read them.
+let sheetTimer = null;
+function flushSheet() {
+  if (!sheetTimer) return;
+  clearTimeout(sheetTimer);
+  sheetTimer = null;
   try {
-    require("./sheet").writeSessionSheet(Object.values(store.sessions || {}));
+    const sheet = require("./sheet");
+    if (!sheet.isEdited()) sheet.writeSessionSheet(listSessions());
   } catch {
-    // sheet is a view; do not fail the save
+    // sheet is a view; never fail for it
   }
 }
+process.on("exit", flushSheet);
 
 const PROXY_SCHEMES = new Set(["http", "https", "socks4", "socks5"]);
 const redact = (line) => String(line).replace(/\/\/[^@/]*@/, "//***@");
@@ -292,33 +356,55 @@ function reserved(store) {
 }
 
 /**
- * A random library proxy no profile (live or trashed) holds, as the launch fields only:
- * the library's id, name, notes and check must not end up inside a session record.
- * `onlyChecked` limits the draw to entries whose last check passed.
+ * What a new profile needs to know: the names, proxies and fingerprints in use and what is left.
+ * Worked out once per read of the store, however many profiles that save creates.
  */
-function pickUnusedProxy(store, { onlyChecked = false } = {}) {
-  const used = new Set(
-    reserved(store).map((s) => s.proxy && proxyKey(s.proxy)).filter(Boolean),
-  );
-  const free = loadProxies().filter((p) => !used.has(proxyKey(p)) && (!onlyChecked || p.check?.ok === true));
-  if (!free.length) throw new Error(`no ${onlyChecked ? "checked, " : ""}unused proxies left in the proxy library`);
-  const p = free[Math.floor(Math.random() * free.length)];
+const pools = new WeakMap();
+function poolOf(store) {
+  let pool = pools.get(store);
+  if (!pool) {
+    const all = reserved(store);
+    pool = {
+      ids: new Map(all.map((r) => [r.id.toLowerCase(), r.id])),
+      proxies: new Set(all.map((r) => r.proxy && proxyKey(r.proxy))),
+      fpts: new Set(all.map((r) => r.fingerprintFile)),
+      freeProxies: loadProxies(),
+      freeFpts: listFptFiles(),
+      browser: defaultBrowser(),
+    };
+    pools.set(store, pool);
+  }
+  return pool;
+}
+
+/** A random item that passes `ok`, taken out of `list`. */
+function takeRandom(list, ok) {
+  while (list.length) {
+    const i = Math.floor(Math.random() * list.length);
+    const item = list[i];
+    list[i] = list[list.length - 1];
+    list.pop();
+    if (ok(item)) return item;
+  }
+}
+
+/** An unused library proxy, as the launch fields only: its id, notes and check stay in the library. */
+function pickUnusedProxy(pool) {
+  const p = takeRandom(pool.freeProxies, (x) => !pool.proxies.has(proxyKey(x)));
+  if (!p) throw new Error("no unused proxies left in the proxy library");
   return { scheme: p.scheme || "http", host: p.host, port: Number(p.port), username: p.username || "", password: p.password || "" };
 }
 
-function pickUnusedFpt(store) {
-  const { listFptFiles } = require("./fingerprint");
-  const used = new Set(
-    reserved(store).map((s) => s.fingerprintFile).filter(Boolean),
-  );
-  const free = listFptFiles().filter((f) => !used.has(f));
-  if (!free.length) throw new Error("no unused fingerprints left in resources/fpts");
-  return free[Math.floor(Math.random() * free.length)];
+/** Null when none is left: every browser gives a profile a device of its own then (device.js). */
+function pickUnusedFpt(pool) {
+  const free = (f) => !pool.fpts.has(f) && !inspectFingerprint(f).error;
+  // One without a real graphics card stands out, so it waits until nothing else is left.
+  const weak = (pool.weakFpts ??= []);
+  return takeRandom(pool.freeFpts, (f) => free(f) && (!inspectFingerprint(f).softwareGpu || (weak.push(f), false))) || takeRandom(weak, free) || null;
 }
 
 function createSessionRecord(id, extras = {}) {
-  return withLock(async () => {
-    const store = readStore();
+  return mutate((store) => {
     const existing = store.sessions[safeId(id)];
     if (existing) {
       if (extras.mustBeNew) throw new Error(`a profile named "${existing.id}" already exists`);
@@ -326,47 +412,50 @@ function createSessionRecord(id, extras = {}) {
     }
     const sid = newId(id);
     if (store.trash?.[sid]) throw new Error(`"${sid}" is in the trash — restore it or empty the trash first`);
-    const clash = caseClash(store, sid);
-    if (clash) throw new Error(`"${sid}" differs from "${clash.id}" only by letter case — Windows would share their folders`);
+    const pool = poolOf(store);
+    // Windows paths are case-insensitive: "Alice" and "alice" would share one folder and cookie file.
+    const clash = pool.ids.get(sid.toLowerCase());
+    if (clash) throw new Error(`"${sid}" differs from "${clash}" only by letter case — Windows would share their folders`);
 
     // An explicit proxy/fingerprint must not already belong to another profile, including a
     // trashed one (it keeps both reserved so it can be restored).
-    if (extras.proxy && reserved(store).some((r) => r.proxy && proxyKey(r.proxy) === proxyKey(extras.proxy))) {
+    if (extras.proxy && pool.proxies.has(proxyKey(extras.proxy))) {
       throw new Error("that proxy is already bound to another profile");
     }
     if (extras.fingerprintFile) {
-      const { listFptFiles } = require("./fingerprint");
       if (!listFptFiles().includes(extras.fingerprintFile)) throw new Error("unknown fingerprint file");
-      if (reserved(store).some((r) => r.fingerprintFile === extras.fingerprintFile)) {
-        throw new Error("that fingerprint is already bound to another profile");
-      }
+      if (pool.fpts.has(extras.fingerprintFile)) throw new Error("that fingerprint is already bound to another profile");
     }
-    const proxy = extras.proxy || pickUnusedProxy(store);
-    const fingerprintFile = extras.fingerprintFile || pickUnusedFpt(store);
-    const seed = extras.seed || deriveSeed(sid);
+    const proxy = extras.proxy || pickUnusedProxy(pool);
+    const browser = extras.browser || pool.browser;
+    const fingerprintFile = extras.fingerprintFile || pickUnusedFpt(pool);
+    const now = new Date().toISOString();
     const record = {
       id: sid,
       email: extras.email || sid,
-      seed,
+      seed: extras.seed || deriveSeed(sid),
       proxy,
-      fingerprintFile,
-      fingerprint: extras.fingerprint || (await buildFingerprint(fingerprintFile, proxy)),
+      // Neither when the library had none left.
+      ...(fingerprintFile && { fingerprintFile, fingerprint: extras.fingerprint || buildFingerprint(fingerprintFile) }),
       userDataDir: path.join(PROFILES_DIR, sid),
       // Which browser runs it (browsers.js); records from before this field are Stealth Firefox.
-      browser: extras.browser || defaultBrowser(),
-      // "block" (default) | "spoof": whether pages may read a position (Chromium / manual Firefox).
+      browser,
+      // "block" (default) | "spoof": whether pages may read a position (Chromium).
       geolocation: extras.geolocation || "block",
       // WebRTC behind a proxy (worker_runner.js ENGINES.stealth.prefs): "masked", the default, is
       // not stored, so a profile follows the default; "off" is.
       ...(extras.webrtc === "off" && { webrtc: "off" }),
       tabs: [],
       cookieCount: 0,
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
+      createdAt: now,
+      updatedAt: now,
+      ...extras.fields,
     };
     fs.mkdirSync(record.userDataDir, { recursive: true });
     store.sessions[sid] = record;
-    writeStore(store);
+    pool.ids.set(sid.toLowerCase(), sid);
+    pool.proxies.add(proxyKey(proxy));
+    if (fingerprintFile) pool.fpts.add(fingerprintFile);
     return record;
   });
 }
@@ -376,29 +465,31 @@ async function ensureSessions(names) {
   const created = [];
   const existing = [];
   const skipped = [];
-  for (const name of names) {
-    try {
-      const already = getSession(name);
-      if (already) existing.push(already);
-      else created.push(await createSessionRecord(name, { email: name }));
-    } catch (err) {
-      skipped.push({ name, error: err.message });
-    }
-  }
+  await Promise.all(
+    names.map(async (name) => {
+      try {
+        const already = getSession(name);
+        if (already) existing.push(already);
+        else created.push(await createSessionRecord(name, { email: name }));
+      } catch (err) {
+        skipped.push({ name, error: err.message });
+      }
+    })
+  );
   return { created, existing, skipped };
 }
 
 function getSession(id) {
-  return readStore().sessions[safeId(id)] || null;
+  return peekStore().sessions[safeId(id)] || null;
 }
 
 function listSessions() {
-  return Object.values(readStore().sessions);
+  return Object.values(peekStore().sessions);
 }
 
 function nextSessionIds(count, prefix = "session") {
   // Trashed profiles still own their names until purged.
-  const existing = new Set(reserved(readStore()).map((s) => s.id.toLowerCase()));
+  const existing = new Set(reserved(peekStore()).map((s) => s.id.toLowerCase()));
   const ids = [];
   let n = 1;
   while (ids.length < count) {
@@ -426,74 +517,64 @@ function deleteSession(id) {
 
 async function syncSheetEdits() {
   const { readSessionSheet, writeSessionSheet } = require("./sheet");
+  flushSheet();
   const rows = readSessionSheet();
-  if (!rows) {
-    writeSessionSheet(listSessions());
-    return { updated: 0, created: 0 };
-  }
   let updated = 0;
   let created = 0;
-  for (const row of rows) {
-    const name = (row.Name || row.Email || "").trim();
-    if (!name || readStore().trash?.[name]) continue;
-    let rec = getSession(name);
-    if (!rec) {
+  const results = await Promise.allSettled(
+    (rows || []).map(async (row) => {
+      const name = (row.Name || row.Email || "").trim();
+      if (!name || peekStore().trash?.[name]) return;
       let proxy;
       try {
         proxy = row.Proxy ? parseProxy(row.Proxy) : undefined;
       } catch {
-        proxy = undefined;
+        proxy = undefined; // an invalid cell keeps the existing proxy
       }
-      await createSessionRecord(name, { email: name, proxy });
-      created += 1;
-      continue;
-    }
-    const patch = {};
-    if (row.Proxy) {
-      try {
-        const p = parseProxy(row.Proxy);
-        const cur = rec.proxy || {};
-        if (
-          p.host !== cur.host ||
-          Number(p.port) !== Number(cur.port) ||
-          p.username !== cur.username ||
-          p.password !== cur.password
-        ) {
-          patch.proxy = p;
-        }
-      } catch {
-        // keep existing proxy if the cell is invalid
+      const rec = getSession(name);
+      if (!rec) {
+        await createSessionRecord(name, { email: name, proxy });
+        created += 1;
+        return;
       }
-    }
-    if (row.Notes !== undefined && row.Notes !== (rec.notes || "")) {
-      patch.notes = row.Notes;
-    }
-    if (Object.keys(patch).length) {
-      await saveSessionPatch(name, patch);
-      updated += 1;
-    }
-  }
+      const patch = {};
+      const cur = rec.proxy || {};
+      if (
+        proxy &&
+        (proxy.host !== cur.host ||
+          Number(proxy.port) !== Number(cur.port) ||
+          proxy.username !== cur.username ||
+          proxy.password !== cur.password)
+      ) {
+        patch.proxy = proxy;
+      }
+      if (row.Notes !== undefined && row.Notes !== (rec.notes || "")) patch.notes = row.Notes;
+      if (Object.keys(patch).length) {
+        await saveSessionPatch(name, patch);
+        updated += 1;
+      }
+    })
+  );
   writeSessionSheet(listSessions());
+  const failed = results.find((r) => r.status === "rejected");
+  if (failed) throw failed.reason;
   return { updated, created };
 }
 
 function saveSessionPatch(id, patch) {
-  return withLock(() => {
+  return mutate((store) => {
     const sid = safeId(id);
-    const store = readStore();
     const rec = store.sessions[sid];
     if (!rec) throw new Error(`unknown session: ${sid}`);
     // One proxy per profile, checked here under the lock: every caller (drawer, bulk assign,
-    // templates, imports) checks freeness earlier, then waits on the network before saving.
+    // templates, imports) checks freeness earlier, then waits before saving.
     if (patch.proxy?.host) {
       const key = proxyKey(patch.proxy);
       const holder = reserved(store).find((r) => r.id !== sid && r.proxy && proxyKey(r.proxy) === key);
       if (holder) throw new Error(`that proxy is already bound to ${holder.id}`);
     }
-    Object.assign(rec, patch, { updatedAt: new Date().toISOString() });
-    store.sessions[sid] = rec;
-    writeStore(store);
-    return rec;
+    if (patch.proxy || patch.fingerprintFile) pools.delete(store); // what is free has changed
+    return Object.assign(rec, patch, { updatedAt: new Date().toISOString() });
   });
 }
 
@@ -504,12 +585,15 @@ async function openSession(id, opts = {}) {
 
   // Fire-and-forget saves: the profile may have been deleted meanwhile.
   const save = (patch) => saveSessionPatch(record.id, patch).catch(() => {});
-  handle.on("tabs", (tabs) => save({ tabs }));
-  handle.on("cookies", (cookieCount) => save({ cookieCount }));
+  // Every open browser reports both every 6 s, mostly unchanged: only a change is worth a save.
+  let last = JSON.stringify(record.tabs || []);
+  handle.on("tabs", (tabs) => JSON.stringify(tabs) !== last && ((last = JSON.stringify(tabs)), save({ tabs })));
+  let count = record.cookieCount;
+  handle.on("cookies", (cookieCount) => cookieCount !== count && save({ cookieCount: (count = cookieCount) }));
   handle.once("disconnected", () => save({ tabs: handle.tabs || [], cookieCount: handle.cookieCount || 0 }));
 
-  // Not awaited: the store lock can be held for seconds (a batch create resolving geo), and
-  // the caller must attach its "disconnected" listener before a window closed meanwhile fires it.
+  // Not awaited: the store may be busy with a big batch, and the caller must attach its
+  // "disconnected" listener before a window closed meanwhile fires it.
   save({ lastOpenedAt: new Date().toISOString() });
   handle.session = record;
 
@@ -535,7 +619,7 @@ async function openMany(ids, opts = {}) {
 }
 
 function listAllProxies() {
-  const store = readStore();
+  const store = peekStore();
   const assignedMap = new Map();
   for (const s of Object.values(store.sessions)) {
     if (s.proxy) assignedMap.set(proxyKey(s.proxy), s.id);
@@ -588,8 +672,7 @@ function resolveProxyKey(key) {
 }
 
 function listAllFingerprints() {
-  const { listFptFiles, inspectFingerprint } = require("./fingerprint");
-  const store = readStore();
+  const store = peekStore();
   const assignedMap = new Map();
   for (const s of Object.values(store.sessions)) {
     if (s.fingerprintFile) assignedMap.set(s.fingerprintFile, s.id);
@@ -618,7 +701,7 @@ function listAllFingerprints() {
  * Right after a browser stops, Windows can still hold its profile folder for a moment
  * (EPERM/EBUSY on rename), so a move retries for up to ~3 s before giving up.
  */
-function moveIfExists(from, to) {
+async function moveIfExists(from, to) {
   if (!fs.existsSync(from)) return;
   fs.mkdirSync(path.dirname(to), { recursive: true });
   for (let attempt = 0; ; attempt++) {
@@ -627,41 +710,38 @@ function moveIfExists(from, to) {
       return;
     } catch (err) {
       if (!["EPERM", "EBUSY", "EACCES"].includes(err.code) || attempt >= 15) throw err;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 200);
+      await new Promise((r) => setTimeout(r, 200));
     }
   }
 }
 
 function trashSession(id) {
-  return withLock(() => {
+  return mutate(async (store) => {
     const sid = safeId(id);
-    const store = readStore();
     const rec = store.sessions[sid];
     if (!rec) return false;
     const dir = path.join(TRASH_DIR, `${sid}-${Date.now()}`);
     try {
-      moveIfExists(rec.userDataDir, path.join(dir, "profile"));
+      await moveIfExists(rec.userDataDir, path.join(dir, "profile"));
     } catch (err) {
       // Nothing moved: leave no empty trash folder behind, and keep the profile active.
       fs.rmSync(dir, { recursive: true, force: true });
       throw new Error(`couldn't move ${sid} to the trash — its browser folder is still in use; try again in a moment (${err.code})`);
     }
-    moveIfExists(cookiePath(sid), path.join(dir, "cookies.json"));
+    await moveIfExists(cookiePath(sid), path.join(dir, "cookies.json"));
     // A staged import must travel with the profile, or a new profile reusing the
     // name later would inherit someone else's cookies.
-    moveIfExists(path.join(COOKIES_DIR, `${sid}.import.json`), path.join(dir, "import.json"));
+    await moveIfExists(path.join(COOKIES_DIR, `${sid}.import.json`), path.join(dir, "import.json"));
     store.trash = store.trash || {};
     store.trash[sid] = { ...rec, trashDir: dir, deletedAt: new Date().toISOString() };
     delete store.sessions[sid];
-    writeStore(store);
     return true;
   });
 }
 
 function restoreSession(id) {
-  return withLock(() => {
+  return mutate(async (store) => {
     const sid = safeId(id);
-    const store = readStore();
     const rec = store.trash?.[sid];
     if (!rec) throw new Error("not in the trash");
     if (store.sessions[sid]) throw new Error(`a profile named "${sid}" already exists`);
@@ -681,24 +761,22 @@ function restoreSession(id) {
     if (fs.existsSync(record.userDataDir)) {
       throw new Error(`a folder already exists at ${record.userDataDir}`);
     }
-    moveIfExists(path.join(trashDir, "profile"), record.userDataDir);
-    moveIfExists(path.join(trashDir, "cookies.json"), cookiePath(sid));
-    moveIfExists(path.join(trashDir, "import.json"), path.join(COOKIES_DIR, `${sid}.import.json`));
+    await moveIfExists(path.join(trashDir, "profile"), record.userDataDir);
+    await moveIfExists(path.join(trashDir, "cookies.json"), cookiePath(sid));
+    await moveIfExists(path.join(trashDir, "import.json"), path.join(COOKIES_DIR, `${sid}.import.json`));
     fs.rmSync(trashDir, { recursive: true, force: true });
     delete store.trash[sid];
-    store.sessions[sid] = { ...record, updatedAt: new Date().toISOString() };
-    writeStore(store);
-    return store.sessions[sid];
+    return (store.sessions[sid] = { ...record, updatedAt: new Date().toISOString() });
   });
 }
 
 function listTrash() {
-  return Object.values(readStore().trash || {}).sort((a, b) => b.deletedAt.localeCompare(a.deletedAt));
+  return Object.values(peekStore().trash || {}).sort((a, b) => b.deletedAt.localeCompare(a.deletedAt));
 }
 
 /** Permanently removes trashed profiles: one id, or everything older than `maxAgeMs`. */
 function purgeTrash({ id, maxAgeMs } = {}) {
-  return withLock(() => {
+  return withLock(async () => {
     const store = readStore();
     const trash = store.trash || {};
     const cutoff = maxAgeMs === undefined ? Infinity : Date.now() - maxAgeMs;
@@ -706,15 +784,17 @@ function purgeTrash({ id, maxAgeMs } = {}) {
       id !== undefined ? r.id === safeId(id) : new Date(r.deletedAt).getTime() < cutoff
     );
     const purged = [];
-    for (const r of doomed) {
-      try {
-        fs.rmSync(r.trashDir, { recursive: true, force: true, maxRetries: 3 });
-        delete trash[r.id];
-        purged.push(r.id);
-      } catch {
-        // Locked (e.g. a file still open). It stays listed and is retried next time.
-      }
-    }
+    await Promise.all(
+      doomed.map(async (r) => {
+        try {
+          await fs.promises.rm(r.trashDir, { recursive: true, force: true, maxRetries: 3 });
+          delete trash[r.id];
+          purged.push(r.id);
+        } catch {
+          // Locked (e.g. a file still open). It stays listed and is retried next time.
+        }
+      })
+    );
     if (purged.length) {
       store.trash = trash;
       writeStore(store);
@@ -849,9 +929,8 @@ function stageCookieImport(id, cookies) {
 function getSystemStats() {
   const sessions = listSessions();
   const proxies = listAllProxies();
-  const { listFptFiles } = require("./fingerprint");
   const files = listFptFiles();
-  const assignedFpts = new Set(reserved(readStore()).map((s) => s.fingerprintFile).filter(Boolean));
+  const assignedFpts = new Set(reserved(peekStore()).map((s) => s.fingerprintFile).filter(Boolean));
   const accounts = parseCsvAccounts();
   const totalCookies = sessions.reduce((acc, s) => acc + (s.cookieCount || 0), 0);
   return {
@@ -887,6 +966,7 @@ module.exports = {
   newId,
   ensureSessions,
   syncSheetEdits,
+  flushSheet,
   saveSessionPatch,
   openSession,
   openMany,
@@ -897,7 +977,6 @@ module.exports = {
   publicRecord,
   listAllFingerprints,
   getSystemStats,
-  generateFingerprint,
   PROXY_FILE,
   ACCOUNT_FILE,
   STORE_PATH,

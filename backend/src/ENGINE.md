@@ -7,12 +7,11 @@ orchestrator.js   pool: queue, thread cap, events, record counters
    └─ manager.openSession(id, opts)        writes the auto-run bundle, passes opts through
         └─ worker_runner.launchWorker(record, opts)   picks the worker by record.browser (§7),
              │                                         spawns python, JSON lines over stdio
-             ├─ browser_worker.py          Stealth Firefox (invisible_playwright), the default
-             ├─ chromium_worker.py         an installed Chrome / Edge / Brave / Chromium build (raw CDP via nodriver)
-             └─ firefox_manual.py          an installed Firefox-family build, manual only (no ops)
+             ├─ chromium_worker.py         Trouply Chromium, ABS, Chrome, any Chromium build (raw CDP via nodriver)
+             └─ browser_worker.py          Stealth Firefox (invisible_playwright): not offered, old profiles only
 ```
 
-All three speak the same protocol (§1, §5). Shared helpers (the stdout protocol, the stdin
+Both speak the same protocol (§1, §5). Shared helpers (the stdout protocol, the stdin
 reader, `SMP_PROXY`, `WinCtl`, the browser-dies-with-worker job object) live in `worker_common.py`.
 
 Everything a feature needs is on the orchestrator (`require("./orchestrator")`) and on the
@@ -45,7 +44,7 @@ that to finish, capped at 30 s. Give your `timeoutMs` that allowance (scripts.js
 | `tabs` | – | `[{ pageId, url, title, active }]` for every open page; exactly one is `active`. |
 | `new_tab` | `{ url? }` | `{ url, pageId }`. Not affected by `pageId`. The new tab becomes active. |
 | `close_other_tabs` | – | number of tabs closed; every page except the target is closed and the target becomes active. |
-| `goto` | `{ url, waitUntil? }` | the page URL after navigation. `waitUntil` defaults to `domcontentloaded`. |
+| `goto` | `{ url, waitUntil? }` | the page URL after navigation. `waitUntil` defaults to `domcontentloaded`. A page that forwards itself in script before it has loaded counts as the page it lands on (`forward_check.js`). On Stealth Firefox that is `follow_forwards()` in the worker: the engine's own `goto` holds out for the first page until its timeout, so check it again after an engine update. |
 | `reload` | `{ waitUntil? }` | the page URL. |
 | `eval` | `{ code, arg?, userGesture? }` | whatever the expression returns. Chromium runs it as a user gesture only with `userGesture: true` (page user activation with no input behind it is detectable). `code` is a JS expression **or a function source** (`"async () => {...}"`, `fn.toString()`) — Playwright calls a function with `arg`. Page exceptions reject. A navigation mid-call is retried once after `domcontentloaded`. |
 | `click` | `{ selector }` | `null` |
@@ -202,23 +201,25 @@ all take the same per-launch options:
 | `url` | one start URL for this launch. Precedence: `opts.url` → `record.startUrls[]` → `record.tabs[]` (last session's tabs) → whatever Firefox opens. At most 10 start URLs; they load **after** `ready`, so ops wait for them (§1). |
 | `headless` | hide the window. On Windows the engine keeps a real, cloaked Firefox window (coherent fingerprint); only `INVPW_TRUE_HEADLESS=1` in the server's environment gives true headless. `window` ops refuse either way. |
 | `prefs` | object of extra Firefox prefs, applied on top of the engine's fingerprint prefs (`InvisiblePlaywright(extra_prefs=…)`; worker flag `--prefs=<json>`). Yours win on conflict — do not touch fingerprint/proxy/timezone prefs. Note `permissions.default.image=2` does not block `data:` images; `dom.webnotifications.enabled=false` is the test's proof that prefs land. |
+| `blockTrackers` | the tunnel refuses the ad and tracker hosts in `trackers.js` (403). The orchestrator fills it from the app setting of the same name; only profiles with a proxy have a tunnel. |
 | `initScriptsFile` | path to a JSON array of scripts injected on every page (`manager.openSession` fills this from scripts.js; features do not pass it). |
 
 From the record: `id`, `userDataDir`, `seed` (else derived from the id), `proxy` (through the
 local tunnel below, never on the command line), `fingerprint` (pinned
 screen/hardware/GPU attributes; on Chromium the coherent subset of §7), `startUrls`, `tabs`,
 `browser` (§7; absent = `stealth-firefox`), `geolocation` (`block` default | `spoof`; Chromium
-and manual Firefox only, Stealth Firefox keeps its own handling), `webrtc` (`proxy-only` default |
+only, Stealth Firefox keeps its own handling), `webrtc` (`proxy-only` default |
 `masked` default | `off`, Stealth Firefox only: see the tunnel section). Timezone and locale are **not** passed:
 the engine derives both from the exit IP. Cookies are dumped to `data/cookies/<id>.json`
 every 6 s and on shutdown; a staged `data/cookies/<id>.import.json` is added once at launch.
 
-`launchWorker` resolves on the worker's `ready` (Stealth Firefox typically 8–15 s: the engine
-discovers the egress IP, resolves geo, then launches Firefox; Chromium 1.5–5 s) and rejects
+`launchWorker` resolves on the worker's `ready` (Stealth Firefox 4–8 s, several times that when
+many start at once on a busy PC; Chromium 1.5–5 s) and rejects
 with the engine's own message on a launch error, `"Worker process exited prematurely with code
-N"`, after 30 s `"Timeout waiting for <invisible_playwright worker | Chromium worker | Firefox>
-to be ready"`, or, before spawning anything, `"<Name> is not installed any more — pick another
-browser for this profile"` when the record's browser is gone.
+N"`, after 90 s `"Timeout waiting for <invisible_playwright worker | Chromium worker>
+to be ready"`, or, before spawning anything, `"<Name> is not downloaded — get it in Settings →
+Browsers, or pick another browser for this profile"` / `"<Name> is not available any more — pick
+another browser for this profile"` when the record's browser is gone.
 
 ### Proxy tunnel (tunnel.js)
 
@@ -239,8 +240,10 @@ worker and the browser never hold it.
 - Plain `http://` goes to an http/https upstream in absolute form with `Proxy-Authorization`,
   the way a browser sends it, because many providers refuse CONNECT to port 80 (the user's
   do). Over SOCKS it is tunnelled to host:80.
-- UDP is not tunnelled. Chromium runs `disable_non_proxied_udp` and manual Firefox
-  `ice.proxy_only`: no WebRTC outside the proxy, no candidates. Stealth Firefox (the engine's own
+- UDP is not tunnelled. Behind a proxy Chromium runs `disable_non_proxied_udp`: no WebRTC outside
+  the proxy, no candidates. Without one it runs `default_public_interface_only`: the route every page
+  takes anyway and no other (a VPN stays a VPN), because no candidates at all is what no normal
+  Chrome gives. Stealth Firefox (the engine's own
   prefs win over a caller's `prefs`), per the profile's `webrtc`:
   - `masked` (default): `media.peerconnection.use_document_iceservers=false` and
     `default_iceservers` = a dead local STUN (`127.0.0.1:3479`). The page's STUN/TURN servers are
@@ -254,7 +257,7 @@ worker and the browser never hold it.
 - Stealth Firefox also always gets `invisible_firefox.usage_ping.enabled=false`: the engine
   otherwise fetches a GitHub release asset at every start (its launch counter).
 - `handle.tunnel.stats()` → `{ active, total, bytesUp, bytesDown, lastError }`.
-- `testProxy` (server.js) and the fingerprint geo lookup use `tunnel.fetchVia`, so a proxy test
+- `testProxy` (server.js) and the exit lookup (§3) use `tunnel.fetchVia`, so a proxy test
   and the exit geo work for all four schemes, through the proxy itself.
 
 ### Python discovery and environment (worker_runner.js)
@@ -269,18 +272,34 @@ No system Python, no `py.exe`: their site-packages would not hold the pinned eng
 `null`, `launchWorker` rejects with
 `Python runtime missing — expected <ROOT>\runtime\python\python.exe (reinstall Trouply)`.
 
-The worker is spawned as `python -E -s browser_worker.py …` (or `chromium_worker.py` / `firefox_manual.py`, §7) (ignore `PYTHON*` variables and
+The worker is spawned as `python -E -s browser_worker.py …` (or `chromium_worker.py`, §7) (ignore `PYTHON*` variables and
 the user site) with `workerEnv()` (exported): a copy of `process.env` minus `PYTHONHOME` and
 `PYTHONPATH`, plus `PYTHONNOUSERSITE=1`, `INVISIBLE_CORE_AUTOFIX=off` (the engine must never
 pip-install into site-packages at launch), and `INVISIBLE_PLAYWRIGHT_CACHE_DIR=<ROOT>/runtime/engine`
 when that folder exists and the variable is unset (the shipped Firefox build; otherwise the
 engine's per-user cache).
 
+### What makes a Stealth Firefox start quick
+
+- **A worker is kept loaded** (`keepSpare`): Python needs 1–4 s to import the engine. One process
+  runs `browser_worker.py --spare` and waits for its job on stdin, one line
+  `{argv, proxy}`. It is started 3 s after the panel and again after every launch, never during
+  one, and ends when the server does.
+- **The exit's geo arrives while the worker loads** (`--geo=stdin`, §3).
+- **A hidden run never restores the last visible session** (`park_session` in browser_worker.py).
+  Firefox takes a hidden window for "no window on this desktop" and opens a second one with its
+  news page: ~290 MB and ~7 s of CPU per hidden start (measured 2026-12-26). The session files
+  are moved to `<name>.visible` and put back at the next visible start.
+- **Firefox's preloaded news page is off** (`browser.newtab.preload=false`).
+
 ## 3. Exit IP and country
 
-Behind a proxy the exit's geo is looked up ONCE per launch, by worker_runner.js `exitGeo`,
-through the proxy itself: `https://ipinfo.io/json`, falling back to ip-api.com. It goes to the
-worker as `--geo={ip, country, timezone, lat, lon}`. ipinfo matched Fingerprint Pro on every
+The exit's geo is looked up ONCE per launch, by worker_runner.js `exitGeo`: `https://ipinfo.io/json`,
+with ip-api.com asked too when that fails or takes over 1.5 s. Behind a proxy it goes through the
+proxy itself. Without one, Stealth Firefox gets this machine's own exit, asked once a minute at
+most (the engine's own way asks GitHub three times per launch). Stealth Firefox workers get
+`--geo=stdin` and the answer `{ip, country, timezone, lat, lon}` as the first line there (`{}` when
+nobody answered); the others, and other callers, pass `--geo={…}`. ipinfo matched Fingerprint Pro on every
 exit tested (2026-09-27); Stealth Firefox's bundled database put Virginia ISP exits in
 America/Chicago, which Fingerprint reports as "VPN (timezone mismatch)", and ip-api disagreed
 on one of them too. With `--geo`:
@@ -292,7 +311,7 @@ on one of them too. With `--geo`:
   hidden desktop: ready in ~5.3 s instead of ~9 s.
 - Chromium uses it instead of its own ip-api request.
 
-Without `--geo` (no proxy, or both lookups failed) each engine resolves the geo itself, as before.
+Without an answer (or on Chromium without a proxy) each engine resolves the geo itself, as before.
 
 `ready`, `info`, `session:launched`, `getStatus().live[]` and the record counters carry
 `exitIp` and `country` **only when known**, and they cost no extra network request:
@@ -390,7 +409,7 @@ be `undefined` (§3).
 ## 5. Worker events (JSON lines on stdout, for reference)
 
 `starting {id, profileDir, python}` → `ready {id, seed, tabs, cookieCount, headless, exitIp?, country?}`
-(the Chromium worker adds `cdpPort`; the manual Firefox wrapper adds `manual: true`; `proxyAuthPrompt: true` only when run on a proxy with a password directly, which launches through the tunnel never do)
+(the Chromium worker adds `cdpPort`; `proxyAuthPrompt: true` only when run on a proxy with a password directly, which launches through the tunnel never do)
 → `tabs {tabs, currentUrl?}` / `cookies {count}` / `init_scripts {count}` /
 `cookies_imported {count, total}` / `cookies_import_failed {error}` / `reply {reqId, ok, result | error}`
 / `disconnected {reason}` / `closed {reason}` / `error {error}`. stderr lines are logged as
@@ -411,13 +430,15 @@ be `undefined` (§3).
 - The engine refuses to launch a proxied profile whose egress IP cannot be discovered, and
   raises mid-session if the proxy's exit IP drifts (a new tab then fails); both surface as
   the engine's own error text.
-- Chromium and manual-Firefox limitations are in §7.
+- Chromium limitations are in §7.
 
 ## 7. Browser choice (browsers.js, features/browsers.js)
 
 Verified by `backend/test/chromium_check.js` (headless Chrome, a fingerprint, local fake HTTP
-and SOCKS5 proxies, the orchestrator, an engines-folder build, the manual Firefox wrapper;
-~2 min) and `backend/test/browsers_api_check.js` (the API, qa- profiles only).
+and SOCKS5 proxies, the orchestrator, an engines-folder build;
+~2 min), `backend/test/downloaded_browsers_check.js` (Trouply Chromium and ABS for real behind a test
+proxy: what a page sees, sockets, DNS, WebRTC, restarts; ~1 min each) and
+`backend/test/browsers_api_check.js` (the API, qa- profiles only).
 
 A profile record's `browser` names the browser it runs on; records without it are Stealth
 Firefox. `POST /api/sessions/create` and `PATCH /api/sessions/:id` accept `browser` (an
@@ -432,66 +453,103 @@ proxy password. `getStatus().live[].browser` is the running profile's id. A clon
 | id | name | kind | found at |
 | --- | --- | --- | --- |
 | `stealth-firefox` | Stealth Firefox | `stealth` | built in (`installed` = the runtime Python + engine package; version from the engine seal) |
-| `chrome`, `chrome-beta`, `chrome-dev`, `chrome-canary`, `chromium`, `edge`, `brave` | Google Chrome, Chrome Beta, … | `chromium` | `Program Files`, `Program Files (x86)` and `%LOCALAPPDATA%` + the usual folder, or any path the registry's `App Paths` / `Clients\StartMenuInternet` keys (HKLM + HKCU) give, matched by its tail (`…\Google\Chrome SxS\Application\chrome.exe` → `chrome-canary`) |
-| `firefox`, `firefox-dev`, `firefox-nightly` | Firefox, Firefox Developer Edition, Firefox Nightly | `firefox-manual` | same |
-| `pw-chromium-<build>`, `pw-firefox-<build>` | Playwright Chromium / Playwright Firefox `<version>` | `chromium` / `firefox-manual` | `%PLAYWRIGHT_BROWSERS_PATH%` or `%LOCALAPPDATA%\ms-playwright` (`chromium-<n>\chrome-win64\chrome.exe` or `chrome-win\…`, `firefox-<n>\firefox\firefox.exe`; `chromium_headless_shell` is not a full browser and is skipped) |
-| `<slug>`, e.g. `grizz` | the folder name, e.g. `GrizzEngine` | by its DLLs | `%LOCALAPPDATA%\Trouply\engines\<Name>\<version>\`: `chrome.dll` → chromium, `xul.dll` → firefox; the exe is the first of `chrome.exe`, `chromium.exe`, `worker.exe`, `msedge.exe`, `brave.exe`, `firefox.exe`; the highest version wins and all are listed in `versions`; the id is the lower-cased name without a trailing "engine" |
+| `chrome`, `chrome-beta`, `chrome-dev`, `chrome-canary`, `chromium` | Google Chrome, Chrome Beta, … | `chromium` | `Program Files`, `Program Files (x86)` and `%LOCALAPPDATA%` + the usual folder, or any path the registry's `App Paths` / `Clients\StartMenuInternet` keys (HKLM + HKCU) give, matched by its tail (`…\Google\Chrome SxS\Application\chrome.exe` → `chrome-canary`) |
+| `pw-chromium-<build>` | Playwright Chromium `<version>` | `chromium` | `%PLAYWRIGHT_BROWSERS_PATH%` or `%LOCALAPPDATA%\ms-playwright` (`chromium-<n>\chrome-win64\chrome.exe` or `chrome-win\…`; `chromium_headless_shell` is not a full browser and is skipped) |
+| `<slug>`, e.g. `grizz` | the folder name, e.g. `GrizzEngine` | by its DLLs | `%LOCALAPPDATA%\Trouply\engines\<Name>\<version>\`: only folders with a `chrome.dll`; the exe is the first of `chrome.exe`, `chromium.exe`, `worker.exe`; the highest version wins and all are listed in `versions`; the id is the lower-cased name without a trailing "engine" |
+| `trouply-chromium` | Trouply Chromium | `chromium` | downloaded by the panel (browser_downloads.js) into `%LOCALAPPDATA%\Trouply\engines\TrouplyChromium\<version>\` |
+| `abs` | ABS | `abs` | downloaded the same way into `…\engines\ABS\<version>\` |
 | `custom-<slug>` | as given | by exe name, else DLLs | `data/browsers.json`, added by the user |
 
-**What the panel offers.** `list()` returns only the engines this app drives well: the stealth
-engine, builds in the engines folder, Firefox builds (manual only) and the user's own custom
-builds. An installed Chrome, Edge or Brave and Playwright's Chromium are detected but left out:
-on those, every profile shares the machine's canvas, GPU and fonts, so they are one device to a
-detector however the proxy changes. `everyBrowser()` returns the unfiltered list, and `find()`
-and `validId()` use it, so a profile that already names one of them keeps launching, and anyone
-who wants one back adds it as a custom build (`POST /api/browsers/custom`).
+**What the panel offers.** Chromium only (owner decision, 2026-12-27): Trouply Chromium, Chrome,
+ABS, builds in the engines folder and the user's own Chromium builds. Edge, Brave, every Firefox
+(Camoufox too), obscura and CloakBrowser are gone: `REMOVED` in browsers.js only keeps their names, so an old
+profile says what it was made on and what to do. Playwright's Chromium and Stealth Firefox are
+detected but left out: `everyBrowser()` returns them, and `find()` and `validId()` use it, so a
+profile that already names one keeps launching. New profiles start on Trouply Chromium when it is
+downloaded, else on Chrome (`fallbackBrowser`).
 
 Versions come from the exe's PE version resource (no process spawn). Detection is cached 60 s;
 custom builds are read fresh. `worker_runner.js` `ENGINES` maps kind → `{ script, label,
-args(record, browser) }`: a new engine kind (e.g. `camoufox`) is one entry there plus its kind in
-browsers.js.
+args(record, browser, geo) }`: a new engine kind is one entry there plus its kind in browsers.js.
 
 ### API
 
 `GET /api/browsers` →
 
 ```
-{ default: "stealth-firefox",
-  browsers: [{ id, name, family: "chromium" | "firefox", kind: "stealth" | "chromium" | "firefox-manual",
+{ default: "trouply-chromium",
+  browsers: [{ id, name, family: "chromium" | "firefox", kind: "chromium" | "abs" | "stealth",
                path, version, automation, installed, fingerprintBrowsers: ["Chrome", …],
                note?, builtin?, custom?, engineFolder?, versions? }] }
 ```
 
 `fingerprintBrowsers` says which fingerprint dumps (`fingerprint.js` `browserName`) the engine
 applies, for the panel's fingerprint picker: Stealth Firefox `["Chrome", "Firefox"]` (it pins
-only screen, cores and GPU, which are browser-neutral), Chromium `["Chrome"]`, manual Firefox
-`[]`. `note` is text for the panel. `limited: true` marks an engine that runs but has a known
+only screen, cores and GPU, which are browser-neutral), every Chromium `["Chrome"]`. `note` is text for the panel. `limited: true` marks an engine that runs but has a known
 problem the note explains (a Bablosoft BAS build, see Limitations).
 
 `POST /api/browsers/custom { path, name? }` → the new entry. 400 when the path is not absolute,
-not an `.exe`, not a file, not recognisably a browser, or has no version resource. The family
-comes from the exe name (`chrome|chromium|msedge|brave|thorium|vivaldi|opera|yandex|…` →
-chromium, `firefox|camoufox|librewolf|waterfox|floorp|zen|mullvadbrowser|…` → firefox), else from
-`xul.dll` / `chrome.dll` / `msedge.dll` beside it or in a version folder. 409 when that exe is
+not an `.exe`, not a file, not a Chromium browser (by the exe's name, else by a `chrome.dll` or
+`msedge.dll` beside it or in a version folder), or has no version resource. 409 when that exe is
 already listed. Stored as `[{ id: "custom-<slug>", name, family, path }]`, written atomically
 under a cross-process lock (`fsutil.js`).
+
+`POST /api/browsers/:id/install` starts a download from the browser's maker and answers at once:
+404 for an id that is not in `CATALOG`, 409 while it already runs. A stopped download goes on where
+it was; the file must match the SHA-256 in `CATALOG` before it is unpacked. `DELETE` on the same
+path stops the download or deletes the browser (409 while a profile runs on it; profiles keep their
+data). Progress comes as the `browsers` live event `{ id, state: "download" | "check" | "unpack" |
+"done" | "stopped" | "error" | "removed", done?, total?, error? }`, and as `download.progress` in
+the list. To move to a new version: change version, url, sizes and SHA-256 in `CATALOG`, then run
+`downloaded_browsers_check.js`.
 
 `DELETE /api/browsers/custom/:id` → `{ ok: true }`; 404 unknown; 409 `"used by N profiles — move
 them to another browser first"` while any profile, live or trashed, uses it.
 
 ### Capabilities per kind
 
-| | Stealth Firefox | Chromium (`chromium_worker.py`) | Firefox family (`firefox_manual.py`) |
-| --- | --- | --- | --- |
-| RPC ops (§1): scripts, warm-up, broadcast, auto-run | yes | yes (CSS selectors) | no, every op is refused |
-| `window` op | yes | yes (same `WinCtl`) | refused |
-| CDP endpoint for Playwright / Puppeteer (`POST /api/sessions/:id/cdp`) | no (409: use `/op`) | yes, the browser's own `wsEndpoint` | no (409) |
-| profile storage | the engine's profile dir | the browser's own `--user-data-dir`: logins persist natively | `-profile <dir>` |
-| cookie dump / import / export | yes | yes (`Storage.getCookies`, Playwright shape) | no |
-| fingerprint (.fpt) | pins screen, cores, GPU | the coherent Chrome subset below | none |
-| timezone / language | from the exit IP (engine) | from the exit IP (below) | the machine's |
-| geolocation | the engine's own | `block` (denied) or `spoof` (exit-IP coordinates) | `geo.enabled=false` unless `spoof` (cannot spoof: the site may ask) |
-| proxy with a password | yes, through the tunnel | yes, through the tunnel (SOCKS5 included) | yes, through the tunnel (no prompt) |
+| | Chromium (`chromium_worker.py`) | Stealth Firefox (old profiles) |
+| --- | --- | --- |
+| RPC ops (§1): scripts, warm-up, broadcast, auto-run | yes (CSS selectors) | yes |
+| window, `window` op | yes | yes |
+| CDP endpoint for Playwright / Puppeteer (`POST /api/sessions/:id/cdp`) | yes, the browser's own `wsEndpoint` | no (409: use `/op`) |
+| profile storage | the browser's own `--user-data-dir`: logins persist natively | the engine's profile dir |
+| device of its own | from the seed, or the `.fpt` (below) | from the seed; `.fpt`: screen, cores, GPU |
+| timezone / language | from the exit IP | from the exit IP (engine) |
+| geolocation | `block` (denied) or `spoof` (exit-IP coordinates) | the engine's own |
+| proxy with a password | through the tunnel, all four schemes | same |
+
+### Trouply Chromium
+
+Google's own Chrome for Testing, the official Chromium build Playwright drives too, fetched from
+Google and checked against the SHA-256 in `CATALOG`; `setup.exe --configure-browser-in-directory`
+gives its folder the sandbox's access rights. Compared with Chrome of the same version (2026-12-27):
+codecs, audio, WebGPU, plugins, memory and storage are the same. What differs:
+
+- It calls itself only "Chromium": `--chrome-brand` puts "Google Chrome" into the client hints, in the
+  order Chrome uses for that major version (`chrome_brands()`).
+- No Widevine (Netflix and other DRM sites need Chrome), no Google voices in `speechSynthesis`, no
+  `fence` element. These three can't be added.
+
+New Chrome version: change version, url, sizes and SHA-256 in `CATALOG`, then run
+`downloaded_browsers_check.js`. Folders of older versions are not cleaned up.
+
+### ABS
+
+[ABS](https://github.com/MaestroOfAutomation/AntidetectBrowserSolution) is a Chromium that changes the device in its own
+code. Free for any use, but nobody else may hand out copies: the panel downloads it from its maker's
+releases. Its patches are not public and it is not signed. Only the browser is used, not its app or library.
+
+- `worker_runner.absDevice()` makes its keys (seed, cores, memory, the graphics card of a bound `.fpt`); the worker
+  adds the exit's timezone and language, writes `abs-device.json` into the profile and passes
+  `--fingerprint-config`. No script is put into pages, and it names itself Chrome, also without a window.
+- `revision: 3` is how it draws from the seed. Keep it when updating, or every profile's canvas changes.
+- Without a `.fpt` it shows this PC's own graphics card, and the sound is this PC's too; cores, memory and
+  canvas are the profile's own. The screen is this PC's, or the `.fpt`'s without a window.
+- Measured 2026-12-27 (159.0.8154.113-6, GTX 1650, `downloaded_browsers_check.js abs --window`): nothing around the
+  proxy, no WebRTC address, page and worker agree, the same device after a restart. On its own it asked only
+  Google's hosts, as Chrome does (75 s, hidden).
+- No Widevine. New version: its values in `CATALOG`, the folder name in `exe` too, then that check.
 
 ### Chromium worker
 
@@ -504,23 +562,27 @@ them to another browser first"` while any profile, live or trashed, uses it.
   `POST /api/sessions/:id/cdp` (features/apidocs.js) returns `{ wsEndpoint }`, the browser's
   `webSocketDebuggerUrl` from `/json/version`, for Playwright's `chromium.connectOverCDP` or
   Puppeteer's `connect`. 404 unknown profile; 409 when it is not running, or runs Stealth Firefox
-  (its engine lives in the worker: use `/op`) or a manual Firefox; 502 when the port does not
+  (its engine lives in the worker: use `/op`); 502 when the port does not
   answer. Such a client shares the browser with the worker: its tabs get the worker's overrides
   too, and tabs open from either side (checked with puppeteer-core, headless, 2026-09-27).
   Playwright's `browser.close()` on it only disconnects; Puppeteer's quits the browser (use
   `disconnect()`). Covered by `backend/test/apidocs_check.js`.
 - Every tab is auto-attached **paused** (`Target.setAutoAttach` with `waitForDebuggerOnStart`),
   gets its overrides, auto-run scripts and proxy auth, then runs: popups included. Cross-site
-  iframes (their own processes) are auto-attached from each tab the same way.
+  iframes (their own processes) and dedicated workers are auto-attached from each tab the same way,
+  shared and service workers from the browser. Workers stay attached, so a service worker that would
+  go to sleep stays awake.
 - Flags: `--no-first-run --no-default-browser-check --disable-quic
-  --force-webrtc-ip-handling-policy=disable_non_proxied_udp
-  --webrtc-ip-handling-policy=disable_non_proxied_udp --disable-features=Translate,Prerender2`
-  and `about:blank` as the first page (the new-tab page would fetch remote content before the
-  worker attaches). Behind a proxy: `--proxy-server=http://127.0.0.1:<tunnel port>` and
+  --force-webrtc-ip-handling-policy=<policy> --webrtc-ip-handling-policy=<policy>` (§2, the tunnel)
+  `--disable-features=Translate,Prerender2,CalculateNativeWinOcclusion` (a page that loads while other
+  windows cover its own would read `outerWidth` 0)
+  and, hidden, `about:blank` as the first page (the new-tab page would fetch remote content before the
+  worker attaches). With a window it is `--no-startup-window` and the worker opens the first tab: Chrome and ABS
+  put a warning bar about `--host-resolver-rules` into a window they open by themselves. Behind a proxy: `--proxy-server=http://127.0.0.1:<tunnel port>` and
   `--host-resolver-rules="MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost"`, so no
   name is ever resolved locally, IPv4 or IPv6 (the tunnel hands every name to the upstream).
-  `Default/Preferences` gets `webrtc.ip_handling_policy=disable_non_proxied_udp` (with
-  `multiple_routes_enabled` and `nonproxied_udp_enabled` false) and `intl.accept_languages`.
+  `Default/Preferences` gets the same WebRTC policy and `intl.accept_languages`, and at a profile's first start
+  with a window a maximized `browser.window_placement`: Chrome's own is half of a wide screen, almost square.
 - Launched by the panel the proxy is always the tunnel, which has no password, so `Fetch` is
   never enabled. Run directly with a password in `SMP_PROXY`, an HTTP proxy's challenge is
   answered through `Fetch.enable {handleAuthRequests}` / `Fetch.continueWithAuth` (`source:
@@ -535,58 +597,57 @@ them to another browser first"` while any profile, live or trashed, uses it.
   `setGeolocationOverride` and the permission granted; otherwise the geolocation permission is
   **denied** for every origin. `ready`/`info` carry `exitIp` and `country`. Without a proxy:
   the machine's own timezone and language, and no lookup.
-- Headless is `--headless=new`, with `HeadlessChrome/` in the UA replaced by `Chrome/` (real
-  client hints kept) and a 1920×1040 window and 1920×1080 screen (or the fingerprint's) instead
-  of 800×600.
-- Shutdown: cookie dump, `Browser.close`, kill after 2 s. The browser is in a Windows job object
-  that closes with the worker, so a force-killed worker never leaves it running on (and
+- Headless is `--headless=new` with this PC's own screen (or the fingerprint's) through
+  `--screen-info`, taskbar and scale included, and a window that fills it. `HeadlessChrome/` becomes
+  `Chrome/` by `--user-agent` too: the DevTools override misses worker scripts and what shared and
+  service workers read.
+- Shutdown: cookie dump, `Browser.close`, `closed` after 2 s at most. The worker itself ends only when every
+  process of the browser is gone (7 s more to quit, then they are ended): the next start waits for that
+  (`handle.exited`). Before 2026-12-27 it did not, and on a busy PC, where Chrome and ABS need up to 12 s, the
+  next start failed with "is this profile already open in it?". The browser is in a Windows job object that closes with the worker, so a force-killed worker never leaves it running on (and
   locking) the profile. Closing the last tab or quitting the browser reports `disconnected`
   (`closed by user` / `browser closed`).
 
-### Fingerprints on Chromium: coherence rules
+### The device a profile shows (device.js, `identity()`)
 
-Only a Chrome-on-Windows dump is applied (`worker_runner.chromiumFingerprint`); for anything
-else the browser's own fingerprint stands.
+Without a `.fpt` every profile gets a device from its seed, the same at every start: a graphics card
+of the **same family** as the PC's (`GPUS`: same WebGPU architecture, so the features fit), cores,
+memory (16 or 32 GB, only when the PC has more than 15), and its own text contrast and gamma, which
+change the canvas natively (`--text-contrast`, `--text-gamma`: nothing is patched, so nothing can be
+caught reading twice). A desktop PC on mains power is what `getBattery()` tells. The same values reach
+page, frames and all three kinds of workers.
+
+When the browser's own identity can't be read within 20 s (a very busy PC) the launch is refused: going on would
+show this PC's own device.
+
+With a `.fpt`, only a Chrome-on-Windows dump is applied (`device.chromiumFingerprint`):
 
 1. **Never another browser or version.** The UA string, `brands` and `fullVersionList` are the
-   real binary's, read from `navigator.userAgentData` on a secure local page at launch (a build
+   real binary's, read from `navigator.userAgentData` on a hidden local page at launch (a build
    that never answers high-entropy hints gets its full version from `Browser.getVersion`). A
    Chrome 124 UA on a Chrome 153 binary is the first thing detectors check.
-2. **OS and hardware may come from the dump**: `navigator.platform` and the UA-CH OS fields
-   (`platform`, `platformVersion`, `architecture`, `bitness`, `model`, `mobile`, `wow64`) through
+2. **OS and hardware may come from the dump**: `navigator.platform` and the UA-CH OS fields through
    `Emulation.setUserAgentOverride` + `userAgentMetadata`; `hardwareConcurrency` through
-   `Emulation.setHardwareConcurrencyOverride`; `deviceMemory` (only values Chrome can report) and
-   `screen.availWidth/availHeight/colorDepth/pixelDepth` through an early script; WebGL
-   `UNMASKED_VENDOR/RENDERER` through a `getParameter` patch. Patched functions keep their
-   native name, length, missing `prototype`, `toString()` text and "Illegal invocation" on a
-   wrong receiver; they run first in every document and cross-site frame.
-3. **Screen size and devicePixelRatio only when headless.** A headless browser has no monitor,
-   so it gets the dump's screen (`Emulation.setDeviceMetricsOverride`, viewport untouched) and a
-   sane DPR; a headful window stays on the real monitor, which it has to fit.
+   `Emulation.setHardwareConcurrencyOverride`; `deviceMemory` (only values Chrome can report), the
+   WebGL vendor and renderer and the WebGPU adapter through an early script. Patched functions keep
+   their native name, length, missing `prototype`, `toString()` text (also asked from another frame)
+   and "Illegal invocation" on a wrong receiver.
+3. **Screen size and devicePixelRatio only when headless.** A window stays on the real monitor,
+   which it has to fit.
 4. **Never a software GPU.** SwiftShader / llvmpipe / "Basic Render" renderers are not applied:
    they mark a headless bot.
 5. **Timezone, locale and geolocation come from the exit IP, never from the dump.** The dump's
    languages are used only without a proxy.
 
-### Manual Firefox wrapper
-
-`firefox.exe -no-remote -wait-for-browser -profile <userDataDir> [-headless] [urls]`, with a
-`user.js` written into the profile at each launch: the proxy (`network.proxy.*`; SOCKS with
-`socks_remote_dns`), `network.dns.disableIPv6` and `network.proxy.failover_direct=false` when
-proxied, `network.trr.mode=5`, `media.peerconnection.ice.proxy_only(_if_behind_proxy)`,
-`default_address_only` and `no_host`, `geo.enabled` (false unless `spoof`), and telemetry,
-studies and first-run pages off. `ready` once its window is up (headless: once it is still
-running after about 2 s); `disconnected` when it exits; `close` asks it to close (WM_CLOSE) and
-forces after 2 s.
-
 ### Limitations
 
-- Chromium: only the fingerprint surface above changes; canvas, audio, fonts and the WebGL
-  parameters other than vendor/renderer are the machine's own. `hardwareConcurrency` and the
-  WebGL patch do not reach dedicated, shared or service workers (they report real values).
+- Chromium: only what is listed above changes. The picture WebGL draws, WebGL parameters other than
+  vendor and renderer, audio and fonts are the PC's own, and so is the screen of a profile with a
+  window: two profiles on one PC share them.
+- No captcha or bot-check solver, by decision (notes.md): when a site asks, the person answers.
 - SOCKS4 carries no password (the username goes as the userid) and cannot reach IPv6 literals.
 - GrizzEngine and other Bablosoft BAS builds (`worker.exe` beside `Proxy.dll`, found in the
-  engines folder) are listed with `limited: true`. Outside Bablosoft's own host (FastExecuteScript)
+  engines folder) carry `limited: true` and are not offered in the panel. Outside Bablosoft's own host (FastExecuteScript)
   their `Intl` API hangs: `Intl.DateTimeFormat()` and `Intl.NumberFormat()` never return, headful
   or headless, bare or driven (measured 2026-09-27 on 149.0.7827.54; `--bas-disable-tab-hook` and
   `--bas-disable-tunneling` do not help), so most sites stall. Their IP, DNS and WebRTC are
@@ -595,7 +656,5 @@ forces after 2 s.
 - Chromium: `new_tab` tabs and cross-site iframes are verified to start paused and covered
   (headless check). `window.open` popups and tabs a user opens from the browser UI go through
   the same browser-level auto-attach, but those paths were not exercised by the check.
-- Firefox family: manual only (no scripts, warm-up, broadcast, cookie export, timezone or
-  language alignment).
 - The current `.fpt` pool is Chrome-only, and `fingerprint.js` derives a dump's `browserName`
   from its file name, which this pool's names do not encode: every dump reads as "Chrome".

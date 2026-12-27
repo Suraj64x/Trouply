@@ -23,7 +23,7 @@ export const NewSessionModal: React.FC<{
   const [fpt, setFpt] = useState('');
   const { app } = useApp();
   const { data: engines } = useBrowsers();
-  const defaultBrowser = (app?.defaultBrowser as string | undefined) || engines?.default || DEFAULT_ENGINE;
+  const defaultBrowser = engines?.default || (app?.defaultBrowser as string | undefined) || DEFAULT_ENGINE;
   const [browserPick, setBrowser] = useState<string | null>(null);
   const browser = browserPick ?? defaultBrowser;
   const engine = engines?.browsers.find((b) => b.id === browser);
@@ -36,6 +36,9 @@ export const NewSessionModal: React.FC<{
   // Only dumps the chosen browser can wear.
   const freeFpts = fingerprints.filter((f) => !f.isAssigned && !f.error && fitsEngine(engine, fptMeta(f).browserName));
 
+  // A batch needs a proxy per profile; without a free fingerprint a profile gets a device of its own.
+  const room = freeProxies.length;
+
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -45,7 +48,8 @@ export const NewSessionModal: React.FC<{
         if (!name.trim()) throw new Error('Name is required');
         await onCreateSingle(name.trim(), proxy || undefined, fpt || undefined, browser);
       } else {
-        if (count < 1 || count > 100) throw new Error('Count must be 1–100');
+        if (!room) throw new Error('No free proxies left. Add some first.');
+        if (!Number.isInteger(count) || count < 1 || count > room) throw new Error(`Count must be 1–${room}`);
         await onCreateBatch(count, prefix.trim() || 'profile');
       }
       onClose();
@@ -125,10 +129,10 @@ export const NewSessionModal: React.FC<{
                 value={fpt}
                 onChange={setFpt}
                 options={[
-                  { value: '', label: 'Auto', hint: `${freeFpts.length} free` },
+                  { value: '', label: 'Auto', hint: freeFpts.length ? `${freeFpts.length} free` : 'made for this profile' },
                   ...freeFpts.map((f) => {
                     const m = fptMeta(f);
-                    return { value: f.file, label: `${m.shortId} · ${m.country || '—'} · ${f.platform}`, title: f.file };
+                    return { value: f.file, label: m.label, hint: m.shortId, title: f.file };
                   }),
                 ]}
               />
@@ -151,11 +155,12 @@ export const NewSessionModal: React.FC<{
                 id="n-count"
                 type="number"
                 min={1}
-                max={100}
+                max={room}
                 className="input"
                 value={count}
                 onChange={(e) => setCount(Number(e.target.value))}
               />
+              <span className="hint">Up to {room}</span>
             </div>
           </div>
         )}

@@ -11,7 +11,7 @@ const crypto = require("crypto");
 
 const PROXY_STRATEGIES = ["unused", "unused-ok", "specific"];
 const FPT_STRATEGIES = ["unused", "specific"];
-const MAX_COUNT = 100;
+const MAX_COUNT = 5000;
 
 module.exports = function register(app, deps) {
   const { manager } = deps;
@@ -273,34 +273,35 @@ module.exports = function register(app, deps) {
     // 'unused-ok' falls back to the plain pool when there is no proxy library yet.
     const library = t.proxyStrategy === "unused-ok" ? libraryProxies() : null;
     const bound = library ? boundProxyKeys() : null;
-    const patch = {};
-    if (t.tags.length) patch.tags = t.tags;
-    if (t.status) patch.label = t.status;
-    if (folder) patch.folder = folder;
-    if (t.startUrls.length) patch.startUrls = t.startUrls;
-    if (t.notes) patch.notes = t.notes;
+    const fields = {};
+    if (t.tags.length) fields.tags = t.tags;
+    if (t.status) fields.label = t.status;
+    if (folder) fields.folder = folder;
+    if (t.startUrls.length) fields.startUrls = t.startUrls;
+    if (t.notes) fields.notes = t.notes;
 
     const created = [];
     const skipped = [];
-    for (const name of nextNames(t.pattern, count)) {
-      try {
-        const extras = { email: name, mustBeNew: true };
-        if (t.proxyStrategy === "specific") extras.proxy = manager.parseProxy(t.proxy);
-        else if (library) {
-          const free = library.find((p) => p.ok && !bound.has(`${p.host}:${p.port}`));
-          if (!free) throw new Error("no checked, unbound proxies left in the proxy library");
-          bound.add(`${free.host}:${free.port}`);
-          extras.proxy = { scheme: free.scheme, host: free.host, port: free.port, username: free.username, password: free.password };
+    // All at once: the store saves them together (manager.js mutate).
+    await Promise.all(
+      nextNames(t.pattern, count).map(async (name) => {
+        try {
+          const extras = { email: name, mustBeNew: true, fields };
+          if (t.proxyStrategy === "specific") extras.proxy = manager.parseProxy(t.proxy);
+          else if (library) {
+            const free = library.find((p) => p.ok && !bound.has(`${p.host}:${p.port}`));
+            if (!free) throw new Error("no checked, unbound proxies left in the proxy library");
+            bound.add(`${free.host}:${free.port}`);
+            extras.proxy = { scheme: free.scheme, host: free.host, port: free.port, username: free.username, password: free.password };
+          }
+          if (t.fptStrategy === "specific") extras.fingerprintFile = t.fingerprintFile;
+          if (t.browser) extras.browser = await require("../browsers").validId(t.browser);
+          created.push(await manager.createSessionRecord(name, extras));
+        } catch (err) {
+          skipped.push({ name, error: err.message });
         }
-        if (t.fptStrategy === "specific") extras.fingerprintFile = t.fingerprintFile;
-        if (t.browser) extras.browser = await require("../browsers").validId(t.browser);
-        let rec = await manager.createSessionRecord(name, extras);
-        if (Object.keys(patch).length) rec = await manager.saveSessionPatch(rec.id, patch);
-        created.push(rec);
-      } catch (err) {
-        skipped.push({ name, error: err.message });
-      }
-    }
+      })
+    );
     deps.log(
       skipped.length ? "warn" : "info",
       "SESSION",

@@ -65,18 +65,17 @@ module.exports = function register(app, deps) {
     const cookieText = typeof row.cookies === "string" ? row.cookies.trim() : Array.isArray(row.cookies) ? row.cookies : "";
     const cookies = cookieText ? manager.normalizeCookies(cookieText) : null;
 
-    const rec = await manager.createSessionRecord(name, { email: name, proxy, mustBeNew: true });
-    const patch = {};
+    const fields = {};
     const tags = cleanTags(splitList(row.tags));
-    if (tags.length) patch.tags = tags;
+    if (tags.length) fields.tags = tags;
     const label = str(row.status, 24);
-    if (label) patch.label = label;
+    if (label) fields.label = label;
     const folder = str(row.folder, 40);
-    if (folder) patch.folder = folder;
+    if (folder) fields.folder = folder;
     const notes = str(row.notes, 2000);
-    if (notes) patch.notes = notes;
-    if (startUrls.length) patch.startUrls = startUrls;
-    if (Object.keys(patch).length) await manager.saveSessionPatch(rec.id, patch);
+    if (notes) fields.notes = notes;
+    if (startUrls.length) fields.startUrls = startUrls;
+    const rec = await manager.createSessionRecord(name, { email: name, proxy, mustBeNew: true, fields });
     if (cookies) manager.stageCookieImport(rec.id, cookies);
     return rec.id;
   }
@@ -84,13 +83,16 @@ module.exports = function register(app, deps) {
   async function importBatch(items, run) {
     const created = [];
     const skipped = [];
-    for (const item of items) {
-      try {
-        created.push(await run(item));
-      } catch (err) {
-        skipped.push({ name: str(item?.name, 120) || "?", error: err.message });
-      }
-    }
+    // All at once: the store saves them together (manager.js mutate).
+    await Promise.all(
+      items.map(async (item) => {
+        try {
+          created.push(await run(item));
+        } catch (err) {
+          skipped.push({ name: str(item?.name, 120) || "?", error: err.message });
+        }
+      })
+    );
     log(
       skipped.length ? "warn" : "success",
       "SESSION",

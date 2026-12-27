@@ -44,37 +44,48 @@ function req(p, { method = "GET", body } = {}) {
 async function main() {
   const g = await req("/api/browsers");
   const list = g.json?.browsers || [];
-  check("GET /api/browsers { default, browsers[] }", g.code === 200 && g.json.default === "stealth-firefox" && list[0]?.id === "stealth-firefox", g.text.slice(0, 120));
-  check("entries carry kind / installed / fingerprintBrowsers", list.every((b) => ["stealth", "chromium", "firefox-manual"].includes(b.kind) && typeof b.installed === "boolean" && Array.isArray(b.fingerprintBrowsers)));
-  // What the panel offers: the stealth engine, engines-folder builds, manual Firefox, custom
-  // builds. An installed Chrome/Edge/Brave and Playwright's Chromium are detected but not offered.
-  check(
-    "installed Chromium browsers are not offered",
-    !list.some((b) => ["chrome", "chrome-beta", "chrome-dev", "chrome-canary", "chromium", "edge", "brave"].includes(b.id) || /^pw-chromium-/.test(b.id)),
-    list.map((b) => b.id).join(",")
-  );
-  check("every offered entry is the stealth engine, an engines-folder build, manual Firefox or custom",
-    list.every((b) => b.builtin || b.custom || b.engineFolder || b.kind === "firefox-manual"), list.map((b) => `${b.id}:${b.kind}`).join(","));
+  check("GET /api/browsers { default, browsers[] }", g.code === 200 && g.json.default === browsers.fallbackBrowser() && list.some((b) => b.id === g.json.default), g.text.slice(0, 120));
+  check("entries carry kind / installed / fingerprintBrowsers", list.every((b) => ["chromium", "abs"].includes(b.kind) && b.family === "chromium" && typeof b.installed === "boolean" && Array.isArray(b.fingerprintBrowsers)));
+  // What the panel offers: Chrome, the downloads, engines-folder builds, custom builds. Chromium only.
+  check("the removed browsers are not offered: Edge, Brave, any Firefox, GrizzEngine, obscura, CloakBrowser", !list.some((b) => /edge|brave|firefox|camoufox|obscura|cloak/.test(b.id) || b.limited), list.map((b) => b.id).join(","));
+  check("every offered entry is Chrome, a download, an engines-folder build or custom",
+    list.every((b) => ["chrome", "trouply-chromium", "abs"].includes(b.id) || b.custom || b.engineFolder), list.map((b) => `${b.id}:${b.kind}`).join(","));
+  for (const id of ["edge", "brave", "camoufox", "pw-firefox-1538", "obscura", "cloakbrowser"]) check(`${id} is gone, but an old profile that names it still reads well`, !(await browsers.find(id)) && !/^(edge|brave|camoufox|cloakbrowser|pw-)/.test(browsers.nameOf(id)), browsers.nameOf(id));
+  check("Stealth Firefox still resolves, so an old profile that names it keeps launching", (await browsers.find("stealth-firefox"))?.kind === "stealth");
   const everything = await browsers.everyBrowser();
   const chrome = everything.find((b) => b.id === "chrome");
   check("Chrome is still detected, so a profile that names it keeps launching",
     chrome?.installed && chrome.automation && chrome.family === "chromium" && (await browsers.find("chrome"))?.id === "chrome");
+
+  // ---- downloads (nothing is fetched here: downloaded_browsers_check.js runs the real browsers)
+  const dl = list.filter((b) => b.download);
+  check("Trouply Chromium and ABS say what the download costs",
+    dl.map((b) => b.id).sort().join() === "abs,trouply-chromium" && dl.every((b) => b.download.bytes > 0 && b.download.unpacked > b.download.bytes), JSON.stringify(dl.map((b) => b.download)));
+  for (const id of ["chrome", "obscura", "..%2f..%2fdata"]) {
+    const no = await req(`/api/browsers/${id}/install`, { method: "POST" });
+    check(`install: ${id} can't be downloaded -> 404`, no.code === 404, no.text.slice(0, 100));
+  }
+  const missing = list.find((b) => !b.installed && b.download);
+  if (missing) {
+    const no = await req("/api/sessions/create", { method: "POST", body: { name: "qa-browser-x", browser: missing.id } });
+    check("create: a browser that isn't downloaded yet -> 400", no.code === 400, no.text.slice(0, 100));
+  }
 
   // ---- custom builds
   const post = (body) => req("/api/browsers/custom", { method: "POST", body });
   check("custom: relative path -> 400", (await post({ path: "chrome.exe" })).code === 400);
   check("custom: missing file -> 400", (await post({ path: "C:\\qa-nope\\chrome.exe" })).code === 400);
   const notepad = await post({ path: path.join(process.env.SystemRoot || "C:\\Windows", "System32", "notepad.exe") });
-  check("custom: not a browser -> 400 with a reason", notepad.code === 400 && /Chromium or a Firefox/.test(notepad.json?.error), notepad.json?.error);
+  check("custom: not a browser -> 400 with a reason", notepad.code === 400 && /is not a Chromium browser/.test(notepad.json?.error), notepad.json?.error);
   // An offered build cannot be added twice. (A browser the panel does NOT offer may be added
-  // on purpose: that is how someone puts their own Chrome back.)
-  const offered = list.find((b) => b.path);
+  // on purpose: for example Playwright's Chromium.)
+  const offered = list.find((b) => b.installed);
   const dup = await post({ path: offered.path });
   check("custom: an already-listed build -> 409", dup.code === 409 && new RegExp(`already listed as ${offered.name}`).test(dup.json?.error || ""), dup.json?.error);
-  const readd = await post({ path: chrome.path, name: "QA Chrome Again" });
+  const pw = everything.find((b) => /^pw-chromium-/.test(b.id));
+  const readd = await post({ path: pw.path, name: "QA Chromium Again" });
   check("custom: a browser the panel doesn't offer can still be added by hand", readd.code === 200 && readd.json?.custom === true, readd.text.slice(0, 120));
   if (readd.json?.id) await req(`/api/browsers/custom/${readd.json.id}`, { method: "DELETE" });
-  const pw = everything.find((b) => /^pw-chromium-/.test(b.id));
   // Any exe inside a Chromium build folder is recognised by its chrome.dll (a stand-in for a real custom build).
   const added = await post({ path: path.join(path.dirname(pw.path), "chrome_proxy.exe"), name: "QA Custom Build" });
   const custom = added.json;
@@ -101,7 +112,7 @@ async function main() {
   const pwr = await patch({ webrtc: "off" });
   check("PATCH webrtc off", pwr.code === 200 && pwr.json.webrtc === "off", pwr.text.slice(0, 120));
   orchestrator.live.set("qa-browser-a", { id: "qa-browser-a", handle: {} }); // as if it were running
-  const busy = await patch({ browser: "edge" });
+  const busy = await patch({ browser: custom.id });
   const same = await patch({ browser: "chrome" });
   orchestrator.live.delete("qa-browser-a");
   check("PATCH browser on a running profile -> 409", busy.code === 409 && /stop this profile/.test(busy.json?.error), busy.json?.error);
@@ -111,18 +122,18 @@ async function main() {
   const got = await req("/api/sessions/qa-browser-b");
   const all = await req("/api/sessions");
   check(
-    "defaults: browser stealth-firefox, geolocation block, webrtc masked",
-    b.code === 200 && got.json.browser === "stealth-firefox" && got.json.geolocation === "block" && got.json.webrtc === "masked",
+    "defaults: browser Trouply Chromium (else Chrome), geolocation block, webrtc masked",
+    b.code === 200 && got.json.browser === browsers.fallbackBrowser() && got.json.geolocation === "block" && got.json.webrtc === "masked",
     b.text.slice(0, 120)
   );
   // What the stealth worker is told: proxied profiles only use the proxy for WebRTC unless "altered".
   const { ENGINES } = require("../src/worker_runner.js");
-  const noPing = { "invisible_firefox.usage_ping.enabled": false };
+  const noPing = { "invisible_firefox.usage_ping.enabled": false, "browser.newtab.preload": false };
   const masked = { ...noPing, "media.peerconnection.use_document_iceservers": false, "media.peerconnection.default_iceservers": '[{"urls":["stun:127.0.0.1:3479"]}]' };
   const off = { ...noPing, "media.peerconnection.ice.proxy_only_if_behind_proxy": true };
   const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   check(
-    "stealth prefs: no launch ping; WebRTC masked by default (also for old values), off when asked, untouched without a proxy",
+    "stealth prefs: no launch ping, no hidden news page; WebRTC masked by default (also for old values), off when asked, untouched without a proxy",
     eq(ENGINES.stealth.prefs({ proxy: { host: "h" } }), masked) &&
       eq(ENGINES.stealth.prefs({ proxy: { host: "h" }, webrtc: "proxy-only" }), masked) &&
       eq(ENGINES.stealth.prefs({ proxy: { host: "h" }, webrtc: "off" }), off) &&

@@ -3,12 +3,22 @@ import { useSyncExternalStore } from 'react';
 /* The browser engines a profile can run on (GET /api/browsers), shared by Settings, the drawer
    and the New profile dialog. Fetched once and refreshed after a change. */
 
+export interface DownloadProgress {
+  state: 'download' | 'check' | 'unpack';
+  done: number;
+  total: number;
+}
+
+/** The `browsers` live event: a download moving on, or its end. */
+export type DownloadEvent = { id: string; error?: string } & (DownloadProgress | { state: 'done' | 'stopped' | 'error' | 'removed' });
+
 export interface BrowserEntry {
   id: string;
   name: string;
+  /** 'firefox' only for the engine of profiles from before browsers could be picked. */
   family: 'chromium' | 'firefox';
-  /** Picks the worker: the stealth engine, a Chromium driven over CDP, or a manual-only Firefox. */
-  kind: 'stealth' | 'chromium' | 'firefox-manual' | 'camoufox' | string;
+  /** Picks the worker (browsers.js). */
+  kind: 'stealth' | 'chromium' | 'abs' | string;
   path?: string;
   version?: string | null;
   automation: boolean;
@@ -21,6 +31,8 @@ export interface BrowserEntry {
   builtin?: boolean;
   custom?: boolean;
   engineFolder?: boolean;
+  /** The panel can download it; `progress` while it does. */
+  download?: { bytes: number; unpacked: number; progress: DownloadProgress | null };
   versions?: string[];
 }
 
@@ -51,6 +63,9 @@ export const browsersApi = {
   addCustom: (path: string, name?: string) =>
     fetchJson<BrowserEntry>('/api/browsers/custom', { method: 'POST', body: JSON.stringify({ path, name }) }),
   removeCustom: (id: string) => fetchJson<{ ok: boolean }>(`/api/browsers/custom/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  install: (id: string) => fetchJson<{ ok: boolean }>(`/api/browsers/${encodeURIComponent(id)}/install`, { method: 'POST' }),
+  /** Stops a running download, or deletes the downloaded browser. */
+  uninstall: (id: string) => fetchJson<{ ok: boolean }>(`/api/browsers/${encodeURIComponent(id)}/install`, { method: 'DELETE' }),
 };
 
 let state: { data: BrowserList | null; error: string | null } = { data: null, error: null };
@@ -72,6 +87,14 @@ export const refreshBrowsers = (): Promise<void> => {
   return loading;
 };
 
+/** Moves one download on without asking the server for the whole list again. */
+export const setDownload = (id: string, progress: DownloadProgress) => {
+  if (!state.data) return;
+  const browsers = state.data.browsers.map((b) => (b.id === id && b.download ? { ...b, download: { ...b.download, progress } } : b));
+  state = { ...state, data: { ...state.data, browsers } };
+  emit();
+};
+
 export const getBrowsers = () => {
   if (!state.data && !loading) refreshBrowsers();
   return state;
@@ -86,10 +109,15 @@ export const subscribeBrowsers = (l: () => void) => {
 /** A profile record without `browser` runs on the original engine. */
 export const DEFAULT_ENGINE = 'stealth-firefox';
 
-export const kindLabel = (b: BrowserEntry) =>
-  b.kind === 'stealth' ? 'Stealth' : b.kind === 'firefox-manual' ? 'Manual only' : b.kind === 'camoufox' ? 'Camoufox' : 'Chromium';
+const KIND_LABELS: Record<string, string> = {
+  stealth: 'Stealth',
+  abs: 'Stealth',
+};
+export const kindLabel = (b: BrowserEntry) => KIND_LABELS[b.kind] || 'Chromium';
 
-/** Whether a fingerprint dump suits the engine (a Chrome dump on a Firefox engine is a tell). */
+export const size = (bytes: number) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`);
+
+/** Whether a fingerprint dump suits the engine (a Firefox dump on a Chromium is a tell). */
 export const fitsEngine = (engine: BrowserEntry | undefined, fingerprintBrowser: string | undefined) => {
   if (!engine) return true;
   if (!engine.fingerprintBrowsers.length) return false;

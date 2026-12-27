@@ -234,18 +234,22 @@ app.post("/api/sessions/create", async (req, res) => {
   }
 });
 
-// Batch create auto-generated sessions
+// Batch create auto-generated sessions. The real limit is the free proxies and fingerprints.
+const MAX_BATCH = 5000;
 app.post("/api/sessions/auto", async (req, res) => {
   try {
     const { count = 1, prefix = "session" } = req.body;
-    const ids = nextSessionIds(Number(count) || 1, (prefix || "session").trim());
-    const { created, existing } = await ensureSessions(ids);
+    if (!Number.isInteger(Number(count)) || count < 1 || count > MAX_BATCH) {
+      return res.status(400).json({ error: `count must be a whole number from 1 to ${MAX_BATCH}` });
+    }
+    const ids = nextSessionIds(Number(count), (prefix || "session").trim());
+    const { created, existing, skipped } = await ensureSessions(ids);
     orchestrator.log(
-      "info",
+      skipped.length ? "warn" : "info",
       "SESSION",
-      `Auto-generated ${created.length} profiles with prefix '${prefix}'`
+      `Auto-generated ${created.length} profiles with prefix '${prefix}'${skipped.length ? `, ${skipped.length} skipped (${skipped[0].error})` : ""}`
     );
-    res.json({ created: created.map(publicRecord), existing: existing.map(publicRecord) });
+    res.json({ created: created.map(publicRecord), existing: existing.map(publicRecord), skipped });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -285,7 +289,6 @@ app.post("/api/sessions/stop", async (req, res) => {
 });
 
 // Update session notes, proxy, or fingerprint.
-// Proxy and fingerprint are geo-linked, so either change rebuilds the fingerprint.
 app.patch("/api/sessions/:id", async (req, res) => {
   try {
     const current = getSession(req.params.id);
@@ -383,26 +386,14 @@ app.patch("/api/sessions/:id", async (req, res) => {
     const proxyChanged =
       Boolean(patch.proxy) &&
       (patch.proxy.host !== current.proxy?.host || patch.proxy.port !== Number(current.proxy?.port));
-    const fptChanged = Boolean(patch.fingerprintFile) && patch.fingerprintFile !== current.fingerprintFile;
-    const nextFile = patch.fingerprintFile || current.fingerprintFile;
-    const nextProxy = patch.proxy || current.proxy;
-
-    if (nextFile && (proxyChanged || fptChanged)) {
-      const { buildFingerprint } = require("./fingerprint");
-      const rebuilt = await buildFingerprint(nextFile, nextProxy);
-      // Same proxy means the same region: keep the geo already resolved rather than
-      // letting a flaky lookup silently move the profile's timezone.
-      patch.fingerprint = proxyChanged
-        ? rebuilt
-        : {
-            ...rebuilt,
-            timezone: current.fingerprint?.timezone || rebuilt.timezone,
-            locale: current.fingerprint?.locale || rebuilt.locale,
-          };
+    if (patch.fingerprintFile && patch.fingerprintFile !== current.fingerprintFile) {
+      patch.fingerprint = require("./fingerprint").buildFingerprint(patch.fingerprintFile);
       orchestrator.log("info", "FINGERPRINT", `Rebuilt fingerprint for ${current.id}`, current.id);
     }
 
     const updated = await saveSessionPatch(req.params.id, patch);
+    // history.js records the change from this line
+    if (proxyChanged) orchestrator.log("info", "PROXY", `Assigned ${patch.proxy.host}:${patch.proxy.port} to ${current.id}`, current.id);
     res.json(publicRecord(updated));
   } catch (err) {
     res.status(400).json({ error: err.message });
@@ -425,12 +416,22 @@ app.delete("/api/sessions/:id", async (req, res) => {
 });
 
 // Inventory: Proxies, Fingerprints, Accounts
-app.get("/api/resources", (req, res) => {
+app.get("/api/resources", async (req, res) => {
+  await require("./fingerprint").warmFingerprintsCache(); // the first start reads every dump once
   res.json({
     proxies: listAllProxies(),
     fingerprints: listAllFingerprints(),
     accounts: parseCsvAccounts(),
   });
+});
+
+// Deletes dumps from resources/fpts, also those in use: a profile keeps its own copy of the values.
+app.post("/api/fingerprints/delete", async (req, res) => {
+  const files = req.body?.files;
+  if (!Array.isArray(files) || !files.length) return res.status(400).json({ error: "files is required" });
+  const r = await require("./fingerprint").deleteFingerprints(files);
+  if (r.deleted) orchestrator.log("warn", "FINGERPRINT", `Deleted ${r.deleted} fingerprint file(s)`);
+  res.json(r);
 });
 
 // Test a proxy
@@ -886,9 +887,9 @@ if (fs.existsSync(FRONTEND_DIST)) {
   app.get("/", (req, res) => {
     res.send(`
       <html>
-        <head><title>Trouply Backend</title></head>
+        <head><title>Trouply</title></head>
         <body style="font-family:sans-serif;background:#0b0f19;color:#fff;padding:40px;text-align:center;">
-          <h1 style="color:#06b6d4;">Trouply API Server Active</h1>
+          <h1 style="color:#06b6d4;">Trouply is running</h1>
           <p>Frontend UI is running or compiling. Access Vite dev server or run <code>npm run build</code>.</p>
           <p><a href="/api/stats" style="color:#38bdf8;">View API Stats</a> | <a href="/api/sessions" style="color:#38bdf8;">View Sessions</a></p>
         </body>
@@ -968,7 +969,7 @@ process.on("unhandledRejection", (err) => console.error("[server] unhandled reje
 
 function startServer() {
   const { warmFingerprintsCache } = require("./fingerprint");
-  setTimeout(() => warmFingerprintsCache(), 100);
+  warmFingerprintsCache();
 
   // Trash older than 48h is purged at start and hourly after.
   const purge = () =>
@@ -989,7 +990,7 @@ function startServer() {
 
   server.listen(PORT, HOST, () => {
     console.log(`\n  ======================================================`);
-    console.log(`    Trouply Professional GUI Panel`);
+    console.log(`    Trouply`);
     console.log(`    Server running at: http://${HOST}:${PORT}`);
     console.log(`    WebSocket stream: ws://127.0.0.1:${PORT}/ws`);
     console.log(`  ======================================================\n`);

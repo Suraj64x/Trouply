@@ -25,8 +25,8 @@ try {
 
     # The wizard images are committed; draw them only when missing.
     if (-not (Get-ChildItem (Join-Path $root "installer") -Filter "WizardImage-*.png" -ErrorAction SilentlyContinue)) {
-        & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root "installer\make-assets.ps1")
-        if ($LASTEXITCODE -ne 0) { throw "make-assets.ps1 failed ($LASTEXITCODE)" }
+        & node (Join-Path $PSScriptRoot "make-brand.js")
+        if ($LASTEXITCODE -ne 0) { throw "make-brand.js failed ($LASTEXITCODE)" }
     }
 
     & $iscc /Q "/DAppVersion=$version" (Join-Path $root "installer\Trouply.iss")

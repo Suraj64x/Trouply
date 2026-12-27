@@ -13,7 +13,7 @@ const STATS_URL = `http://127.0.0.1:${PORT}/api/stats`;
 
 // Set terminal window title
 if (process.stdout.isTTY) {
-  process.stdout.write("\x1b]2;Trouply — Live Stealth Console\x07");
+  process.stdout.write("\x1b]2;Trouply — Live Console\x07");
 }
 
 const mint = chalk.hex("#00f5a0");
@@ -192,7 +192,7 @@ function printLog(log) {
 
 function connect() {
   printHeader();
-  console.log(`  ${dim("Connecting to Trouply orchestrator stream at")} ${cyan(WS_URL)} ...\n`);
+  console.log(`  ${dim("Connecting to Trouply's orchestrator stream at")} ${cyan(WS_URL)} ...\n`);
 
   fetchStats().then((s) => {
     if (s) {
@@ -223,7 +223,7 @@ function connect() {
   });
 
   ws.on("error", () => {
-    console.log(`\n  ${amber("▲ Waiting for Trouply backend server on port " + PORT + "...")}`);
+    console.log(`\n  ${amber("▲ Waiting for Trouply's server on port " + PORT + "...")}`);
   });
 
   ws.on("close", () => {

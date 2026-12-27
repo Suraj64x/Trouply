@@ -23,9 +23,9 @@ const post = <T>(url: string, body?: unknown) =>
   fetchJson<T>(url, { method: 'POST', body: body === undefined ? undefined : JSON.stringify(body) });
 const enc = encodeURIComponent;
 
-/** One row of the leak check: pass = as wanted, fail = a leak, warn = couldn't confirm. */
+/** One row of the profile check: pass = as wanted, fail = a leak, warn = look at it. */
 export interface LeakRow {
-  key: 'ipv4' | 'ipv6' | 'webrtc' | 'local' | 'dns' | 'geo' | 'tz' | 'lang';
+  key: 'ipv4' | 'ipv6' | 'webrtc' | 'local' | 'dns' | 'geo' | 'tz' | 'lang' | 'canvas' | 'webgl' | 'audio' | 'device';
   label: string;
   value: string;
   status: 'pass' | 'fail' | 'warn';
@@ -39,7 +39,7 @@ export interface LeakResult {
 }
 
 export const apidocsApi = {
-  /** Checks a running profile for IP, IPv6, WebRTC, local IP and DNS leaks, geolocation, timezone and language. */
+  /** Checks a running profile: IP, WebRTC and DNS leaks, location, timezone, language, canvas, graphics card, audio, device. */
   leakCheck: (id: string) => post<LeakResult>(`/api/sessions/${enc(id)}/leakcheck`),
   /** One Playwright op on a running profile; the server 404s when it is not running. */
   runOp: (id: string, body: { op: string } & Record<string, unknown>) =>

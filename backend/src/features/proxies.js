@@ -301,6 +301,24 @@ module.exports = function register(app, deps) {
     }
   });
 
+  /** Takes `ids` out of the library and returns them. Their keys are remembered, or a txt line brings them back. */
+  const removeIds = (ids) =>
+    update((list) => {
+      const gone = list.filter((p) => ids.includes(p.id));
+      if (gone.length) writeJson(REMOVED, [...new Set([...readRemoved(), ...gone.map(key)])]);
+      list.splice(0, list.length, ...list.filter((p) => !gone.includes(p)));
+      return gone;
+    });
+
+  // Any number at once, also those in use: a profile keeps its own copy.
+  app.post("/api/proxies/delete", async (req, res) => {
+    const ids = idList(req.body?.ids);
+    if (!ids.length) return res.status(400).json({ error: "ids is required" });
+    const gone = await removeIds(ids);
+    if (gone.length) log("warn", "PROXY", `Removed ${gone.length} proxies from the library`);
+    res.json({ deleted: gone.length });
+  });
+
   app.delete("/api/proxies/:id", async (req, res) => {
     const p = findOr404(res, req.params.id);
     if (!p) return;
@@ -308,12 +326,7 @@ module.exports = function register(app, deps) {
     if (boundTo && req.query.force !== "1") {
       return res.status(409).json({ error: `bound to ${boundTo} — delete anyway and the profile keeps its copy`, assignedTo: boundTo });
     }
-    await update((list) => {
-      const i = list.findIndex((x) => x.id === p.id);
-      if (i >= 0) list.splice(i, 1);
-      const removed = readRemoved();
-      if (!removed.includes(key(p))) writeJson(REMOVED, [...removed, key(p)]);
-    });
+    await removeIds([p.id]);
     log("warn", "PROXY", `Removed ${key(p)} from the library${boundTo ? ` (${boundTo} keeps its copy)` : ""}`);
     res.json({ ok: true, id: p.id, keptBy: boundTo, note: boundTo ? `${boundTo} keeps its copy of the proxy` : undefined });
   });
@@ -390,13 +403,7 @@ module.exports = function register(app, deps) {
     }
     const proxy = { scheme: p.scheme || "http", host: p.host, port: Number(p.port), username: p.username || "", password: p.password || "" };
     if (value.dryRun) return { library: p, proxy };
-    // Proxy and fingerprint are geo-linked: rebuild it, the way PATCH /api/sessions/:id does.
-    const patch = { proxy };
-    if (rec.fingerprintFile) {
-      patch.fingerprint = await require("../fingerprint").buildFingerprint(rec.fingerprintFile, proxy);
-      log("info", "FINGERPRINT", `Rebuilt fingerprint for ${rec.id}`, rec.id);
-    }
-    await manager.saveSessionPatch(rec.id, patch);
+    await manager.saveSessionPatch(rec.id, { proxy });
     log("info", "PROXY", `Assigned ${key(p)} to ${rec.id}`, rec.id);
     return { library: p, proxy };
   }

@@ -103,12 +103,15 @@ export const ProxiesView: React.FC<{ active: boolean }> = () => {
           {busy.size ? <Loader2 size={13} className="spin" /> : <Zap size={13} />}
           {narrowed ? `Check ${rows.length}` : 'Check all'}
         </button>
+        <button className="btn" onClick={() => remove(rows)} disabled={!rows.length}>
+          <Trash2 size={13} /> {narrowed ? `Delete ${rows.length}` : 'Delete all'}
+        </button>
         <button className="btn primary" onClick={() => setAdding(true)}>
           <Plus size={14} /> Add proxies
         </button>
       </Toolbar>
 
-      <div className={`view${chosen.length ? ' pad-bulk' : ''}`}>
+      <div className="view">
         {!list ? (
           <div className="table-wrap">
             {error ? (

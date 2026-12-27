@@ -1,22 +1,5 @@
 import React from 'react';
-import {
-  Database,
-  Download,
-  Flame,
-  Folder,
-  FolderSync,
-  Globe,
-  Keyboard,
-  LayoutTemplate,
-  Palette,
-  Power,
-  RefreshCw,
-  Rocket,
-  ShieldCheck,
-  SlidersHorizontal,
-  Tag,
-  Terminal,
-} from 'lucide-react';
+import { Download, FolderSync, Power, RefreshCw, Terminal } from 'lucide-react';
 import type { Theme } from '../types';
 import { ACCENTS } from '../types';
 import { api, downloadJson, type AppSettings } from '../api';
@@ -24,36 +7,18 @@ import { Toolbar, useUI } from '../ui';
 import { ShortcutList } from './ShortcutHelper';
 import { listSlot } from '../contributions';
 
-/** One icon per section, and the order they read best in. A section with neither still works. */
-const SECTION_ICON: Record<string, React.FC<{ size?: number }>> = {
-  app: SlidersHorizontal,
-  look: Palette,
-  engine: Rocket,
-  browsers: Globe,
-  statuses: Tag,
-  folders: Folder,
-  templates: LayoutTemplate,
-  'warmup-sets': Flame,
-  'check-pages': ShieldCheck,
-  browser: Globe,
-  data: Database,
-  keys: Keyboard,
-};
+/** The order the sections read best in. One that is missing here still works. */
 const SECTION_ORDER = ['engine', 'browsers', 'statuses', 'folders', 'templates', 'warmup-sets', 'browser', 'check-pages'];
 const rank = (id: string) => {
   const i = SECTION_ORDER.indexOf(id);
   return i < 0 ? SECTION_ORDER.length : i;
 };
 
-/** A settings card: an icon and title over a hairline, then whatever the section renders. */
+/** A settings card: a title, then whatever the section renders. */
 const Section: React.FC<{ id: string; title: string; children: React.ReactNode }> = ({ id, title, children }) => {
-  const Icon = SECTION_ICON[id];
   return (
     <section className="section" data-id={id} aria-labelledby={`s-${id}`}>
-      <h2 id={`s-${id}`}>
-        {Icon && <Icon size={14} />}
-        {title}
-      </h2>
+      <h2 id={`s-${id}`}>{title}</h2>
       {children}
     </section>
   );
@@ -148,13 +113,6 @@ export const SettingsPanel: React.FC<{
             </div>
           </Section>
 
-          {/* Everything a feature adds, in a fixed order rather than the order they loaded. */}
-          {[...listSlot('settingsSections')].sort((a, b) => rank(a.id) - rank(b.id)).map((s) => (
-            <Section key={s.id} id={s.id} title={s.title}>
-              {s.render()}
-            </Section>
-          ))}
-
           <Section id="data" title="Data">
             <div className="setting">
               <span className="row-label">Rescan proxies and fingerprints from resources/</span>
@@ -184,6 +142,13 @@ export const SettingsPanel: React.FC<{
               The panel only accepts requests from this computer. Automation scripts run with the same access as the app.
             </p>
           </Section>
+
+          {/* Everything a feature adds, in a fixed order rather than the order they loaded. */}
+          {[...listSlot('settingsSections')].sort((a, b) => rank(a.id) - rank(b.id)).map((s) => (
+            <Section key={s.id} id={s.id} title={s.title}>
+              {s.render()}
+            </Section>
+          ))}
 
           <Section id="keys" title="Keyboard">
             <ShortcutList />

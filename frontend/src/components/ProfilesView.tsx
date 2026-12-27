@@ -26,6 +26,8 @@ import {
   CheckBox,
   CopyButton,
   Empty,
+  Waiting,
+  type Pending,
   Menu,
   Pager,
   StatusBadge,
@@ -80,6 +82,7 @@ const when = (iso?: string) => (iso ? new Date(iso).toLocaleString() : undefined
 
 interface Props {
   sessions: SessionRecord[];
+  pending: Pending;
   trash: TrashItem[];
   pool: PoolStatus | null;
   scripts: Script[];
@@ -121,7 +124,7 @@ const EngineMark: React.FC<{ s: SessionRecord }> = ({ s }) => {
   // No family: an engine the panel no longer offers, which the profile still names.
   if (!family) {
     return (
-      <span className="eng-mark sm unknown" title={`Runs on "${id}", which this panel no longer offers — pick another browser in the profile`}>
+      <span className="eng-mark sm unknown" title={`Runs on "${id}", which this panel no longer offers. Pick another browser in the profile.`}>
         ?
       </span>
     );
@@ -368,9 +371,9 @@ export const ProfilesView: React.FC<Props> = ({ searchRef, ...p }) => {
         return s.leakCheck ? (
           <span
             className={`badge ${s.leakCheck.verdict === 'clean' ? 'live' : s.leakCheck.verdict === 'leak' ? 'error' : 'warn'}`}
-            title={`${new Date(s.leakCheck.at).toLocaleString()}${s.leakCheck.failed.length ? ` · ${s.leakCheck.failed.join(', ')}` : ''}`}
+            title={`${new Date(s.leakCheck.at).toLocaleString()}${s.leakCheck.failed.length ? `, failed: ${s.leakCheck.failed.join(', ')}` : ''}`}
           >
-            {s.leakCheck.verdict === 'clean' ? 'No leaks' : s.leakCheck.verdict === 'leak' ? 'Leaking' : 'Warnings'}
+            {s.leakCheck.verdict === 'clean' ? 'All good' : s.leakCheck.verdict === 'leak' ? 'Leaking' : 'Warnings'}
           </span>
         ) : (
           <span className="dim">—</span>
@@ -419,7 +422,9 @@ export const ProfilesView: React.FC<Props> = ({ searchRef, ...p }) => {
   // The "…" menu and the right-click menu are the same items.
   const rowMenu = (s: SessionRecord, close: () => void) => (
     <>
-      <button onClick={() => (p.onOpen(s), close())}>Open</button>
+      <button onClick={() => (p.onOpen(s), close())}>
+        <Pencil size={12} /> Edit
+      </button>
       <button onClick={() => (close(), patchRow(s.id, { pinned: !s.pinned }))}>
         <Star size={12} /> {s.pinned ? 'Unpin' : 'Pin to top'}
       </button>
@@ -504,7 +509,7 @@ export const ProfilesView: React.FC<Props> = ({ searchRef, ...p }) => {
       </Toolbar>
       {renderSlot('profilesAbove')}
 
-      <div className={`view${p.selectedIds.length ? ' pad-bulk' : ''}`}>
+      <div className="view">
         <div className="runstrip">
           <div className="meter" role="status" aria-label={`${active} of ${p.threadLimit} running, ${queued} queued`}>
             {Math.max(p.threadLimit, active) <= 16 ? (
@@ -521,7 +526,7 @@ export const ProfilesView: React.FC<Props> = ({ searchRef, ...p }) => {
             )}
             <span>
               <b>{active}</b>/{p.threadLimit}
-              {queued > 0 && ` · ${queued} queued`}
+              {queued > 0 && `, ${queued} queued`}
             </span>
           </div>
           <Stepper value={p.threadLimit} min={1} max={MAX_THREADS} onStep={p.onThreadStep} onSet={p.onThreadSet} label="Parallel windows" />
@@ -542,7 +547,7 @@ export const ProfilesView: React.FC<Props> = ({ searchRef, ...p }) => {
             </button>
           )}
           <button
-            className="btn primary"
+            className="btn start"
             onClick={() => p.onLaunch(p.selectedIds)}
             disabled={!p.selectedIds.length}
             title={p.selectedIds.length ? 'Ctrl+Enter' : 'Select profiles first'}
@@ -569,7 +574,9 @@ export const ProfilesView: React.FC<Props> = ({ searchRef, ...p }) => {
           />
         )}
 
-        {!p.sessions.length ? (
+        {p.pending ? (
+          <Waiting what="profiles" state={p.pending} />
+        ) : !p.sessions.length ? (
           <div className="table-wrap">
             <Empty
               icon={<FaceHuddle />}
@@ -784,7 +791,7 @@ const BulkBar: React.FC<{
         up
         left
         trigger={(t) => (
-          <button className="btn xs" disabled={!liveIds.length} title={liveIds.length ? '' : 'Launch them first'} {...t}>
+          <button className="btn xs" disabled={!liveIds.length} title={liveIds.length ? '' : 'Start them first'} {...t}>
             <Code2 size={12} /> Run
           </button>
         )}
@@ -886,7 +893,7 @@ const BulkBar: React.FC<{
               </button>
             </>
           ) : (
-            <div className="menu-head">No folders yet · add one above the table</div>
+            <div className="menu-head">No folders yet. Add one above the table.</div>
           )
         }
       </Menu>

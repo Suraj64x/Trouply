@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { CircleAlert, CircleHelp, Monitor, Moon, Sun } from 'lucide-react';
-import { Brand, Rail, TAB_ORDER } from './components/Rail';
+import { Rail, TAB_ORDER } from './components/Rail';
 import { ProfilesView } from './components/ProfilesView';
 import { ProfileDrawer } from './components/ProfileDrawer';
 import { FingerprintPanel } from './components/FingerprintPanel';
@@ -48,7 +48,7 @@ const Panel: React.FC = () => {
   const [theme, setTheme] = useStored<Theme>('theme', 'dark');
   const [storedZoom, setZoom] = useStored<number>('zoom', 1);
   const zoom = clampZoom(Number(storedZoom) || 1);
-  const [accent, setAccent] = useStored<string>('accent', 'emerald');
+  const [accent, setAccent] = useStored<string>('accent', 'coral');
   const [railPref, setRailPref] = useStored<'open' | 'collapsed'>('rail', 'open');
 
   const [sessions, setSessions] = useState<SessionRecord[]>([]);
@@ -66,6 +66,9 @@ const Panel: React.FC = () => {
   const [isSyncing, setIsSyncing] = useState(false);
   const [connected, setConnected] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  /** The lists that have arrived at least once. */
+  const [got, setGot] = useState({ sessions: false, resources: false });
+  const pending = (arrived: boolean) => (arrived ? undefined : loadError ? 'failed' : 'loading');
 
   const [openId, setOpenId] = useState<string | null>(null);
   const [appSettings, setAppSettings] = useState<AppSettings | null>(null);
@@ -104,18 +107,18 @@ const Panel: React.FC = () => {
       scheme.removeEventListener('change', onScheme);
     };
   }, []);
-  const narrow = winWidth / zoom <= 1100;
+  const narrow = winWidth / zoom <= 1260;
   // The sidebar collapses on its own in a narrow window; the preference applies otherwise.
   const collapsed = narrow || railPref === 'collapsed';
 
+  const accentOption = ACCENTS.find((x) => x.id === accent) || ACCENTS[0];
   // Layout effect: the theme and accent land before the first paint, not one frame after.
   useLayoutEffect(() => {
     const root = document.documentElement;
     root.dataset.theme = theme === 'system' ? (systemLight ? 'light' : 'dark') : theme;
-    const a = ACCENTS.find((x) => x.id === accent) || ACCENTS[0];
-    root.style.setProperty('--accent', a.color);
-    root.style.setProperty('--accent-ink', a.ink);
-  }, [theme, accent, systemLight]);
+    root.style.setProperty('--accent', accentOption.color);
+    root.style.setProperty('--accent-ink', accentOption.ink);
+  }, [theme, accentOption, systemLight]);
 
   // Panel zoom: CSS zoom on <html> (index.html applies it before the first paint too).
   // Fixed-position maths converts through ./zoom, so menus and popovers stay anchored.
@@ -153,7 +156,27 @@ const Panel: React.FC = () => {
 
   /* ---------------- data ---------------- */
 
-  const refreshSessions = useCallback(() => api.getSessions().then(setSessions).catch(() => {}), []);
+  // Every status change of every browser asks for this: one request at a time, and whatever is
+  // asked meanwhile shares the next one, a moment later.
+  const listRun = useRef<Promise<void> | null>(null);
+  const listNext = useRef<Promise<void> | null>(null);
+  const refreshSessions = useCallback((): Promise<void> => {
+    if (listRun.current) {
+      return (listNext.current ??= listRun.current
+        .then(() => new Promise((r) => setTimeout(r, 250)))
+        .then(() => {
+          listNext.current = null;
+          return refreshSessions();
+        }));
+    }
+    return (listRun.current = api
+      .getSessions()
+      .then(setSessions)
+      .catch(() => {})
+      .finally(() => {
+        listRun.current = null;
+      }));
+  }, []);
   const refreshTrash = useCallback(() => api.getTrash().then(setTrash).catch(() => {}), []);
   const refreshScripts = useCallback(() => api.getScripts().then(setScripts).catch(() => {}), []);
   const refreshApp = useCallback(() => api.getApp().then(setAppSettings).catch(() => {}), []);
@@ -163,36 +186,44 @@ const Panel: React.FC = () => {
         .getResources()
         .then((r) => {
           setProxies(r.proxies || []);
-          setFingerprints(r.fingerprints || []);
+          setFingerprints(weakLast(r.fingerprints));
         })
         .catch(() => {}),
     []
   );
 
+  // Each part shows as soon as it arrives: the profiles don't wait for the fingerprint list.
   const loadAll = useCallback(async () => {
-    const [s, p, res, lg, sc, tr, rn, ap] = await Promise.allSettled([
-      api.getSessions(),
-      api.getPool(),
-      api.getResources(),
-      api.getLogs(150),
-      api.getScripts(),
-      api.getTrash(),
-      api.getRuns(),
-      api.getApp(),
-    ]);
     const failed: string[] = [];
-    if (s.status === 'fulfilled') setSessions(s.value);
-    else failed.push('profiles');
-    if (p.status === 'fulfilled') setPool(p.value);
-    if (res.status === 'fulfilled') {
-      setProxies(res.value.proxies || []);
-      setFingerprints(res.value.fingerprints || []);
-    } else failed.push('resources');
-    if (lg.status === 'fulfilled') setLogs(lg.value);
-    if (sc.status === 'fulfilled') setScripts(sc.value);
-    if (tr.status === 'fulfilled') setTrash(tr.value);
-    if (rn.status === 'fulfilled') setRuns(rn.value);
-    if (ap.status === 'fulfilled') setAppSettings(ap.value);
+    const load = <T,>(request: Promise<T>, show: (value: T) => void, name?: string) =>
+      request.then(show, () => {
+        if (name) failed.push(name);
+      });
+    await Promise.all([
+      load(
+        api.getSessions(),
+        (list) => {
+          setSessions(list);
+          setGot((g) => ({ ...g, sessions: true }));
+        },
+        'profiles'
+      ),
+      load(api.getPool(), setPool),
+      load(
+        api.getResources(),
+        (r) => {
+          setProxies(r.proxies || []);
+          setFingerprints(weakLast(r.fingerprints));
+          setGot((g) => ({ ...g, resources: true }));
+        },
+        'resources'
+      ),
+      load(api.getLogs(150), setLogs),
+      load(api.getScripts(), setScripts),
+      load(api.getTrash(), setTrash),
+      load(api.getRuns(), setRuns),
+      load(api.getApp(), setAppSettings),
+    ]);
     // A failed fetch is not an empty inventory; never render it as one.
     loadFailed.current = failed.length > 0;
     setLoadError(failed.length ? `Could not load ${failed.join(' and ')}` : null);
@@ -433,7 +464,7 @@ const Panel: React.FC = () => {
     setIsSyncing(true);
     try {
       const r = await api.syncSheet();
-      toast('success', `Sheet synced — ${r.created} new, ${r.updated} updated`);
+      toast('success', `Sheet synced: ${r.created} new, ${r.updated} updated`);
       await loadAll();
     } catch (err: any) {
       toast('error', err.message);
@@ -633,29 +664,6 @@ const Panel: React.FC = () => {
   return (
     <AppCtx.Provider value={state}>
       <div className="app" data-rail={collapsed ? 'collapsed' : 'open'}>
-        <header className="appbar">
-          <Brand />
-          <span className="grow" />
-          {liveCount > 0 && (
-            <button className="chip-live" onClick={() => switchTab('home')} title="Open Home">
-              <span className="dot" />
-              {liveCount} running
-            </button>
-          )}
-          {!connected && (
-            <span className="chip-off" role="status">
-              Reconnecting…
-            </span>
-          )}
-          <ZoomControl zoom={zoom} onZoom={setZoom} />
-          <button className="icon-btn" onClick={cycleTheme} aria-label={`Theme: ${theme}. Click to change`} data-tip={`Theme: ${theme}`}>
-            <ThemeIcon size={16} strokeWidth={1.8} />
-          </button>
-          <button className="icon-btn" onClick={() => setShowKeys(true)} aria-label="Keyboard shortcuts" data-tip="Shortcuts">
-            <CircleHelp size={16} strokeWidth={1.8} />
-          </button>
-        </header>
-
         <Rail
           tab={tab}
           onTab={switchTab}
@@ -666,16 +674,23 @@ const Panel: React.FC = () => {
           onRefresh={loadAll}
           collapsed={collapsed}
           onCollapse={(c) => setRailPref(c ? 'collapsed' : 'open')}
+          tools={
+            <>
+              <button className="icon-btn" onClick={cycleTheme} aria-label={`Theme: ${theme}. Click to change`} data-tip={`Theme: ${theme}`}>
+                <ThemeIcon size={16} />
+              </button>
+              <button className="icon-btn" onClick={() => setShowKeys(true)} aria-label="Keyboard shortcuts" data-tip="Shortcuts">
+                <CircleHelp size={16} />
+              </button>
+              <ZoomControl zoom={zoom} onZoom={setZoom} />
+            </>
+          }
         />
 
-        <main
-          className="main"
-          // Floating bars (bulk actions) sit above the log dock rather than on top of it.
-          style={{ '--dock-h': { closed: '0px', normal: '260px', tall: 'calc(var(--vh) * 0.55)' }[dock] } as React.CSSProperties}
-        >
+        <main className="main">
           {loadError && (
             <div className="banner" role="alert">
-              <CircleAlert size={14} /> {loadError} — is the backend running?
+              <CircleAlert size={14} /> {loadError}. Is the backend running?
               <button className="btn xs" onClick={loadAll}>
                 Retry
               </button>
@@ -686,6 +701,7 @@ const Panel: React.FC = () => {
           {tab === 'profiles' && (
             <ProfilesView
               sessions={sessions}
+              pending={pending(got.sessions)}
               trash={trash}
               pool={pool}
               scripts={scripts}
@@ -723,6 +739,7 @@ const Panel: React.FC = () => {
           {tab === 'fingerprints' && (
             <FingerprintPanel
               fingerprints={fingerprints}
+              pending={pending(got.resources)}
               query={query}
               onQuery={setQuery}
               searchRef={searchRef}
@@ -737,7 +754,7 @@ const Panel: React.FC = () => {
             <SettingsPanel
               theme={theme}
               onTheme={setTheme}
-              accent={accent}
+              accent={accentOption.id}
               onAccent={setAccent}
               app={appSettings}
               onApp={changeApp}
@@ -789,7 +806,8 @@ const Panel: React.FC = () => {
             onCreateBatch={async (count, prefix) => {
               try {
                 const r = await api.autoGenerateSessions(count, prefix);
-                toast('success', `Created ${r.created.length} profiles`);
+                if (r.created.length) toast('success', `Created ${r.created.length} profiles`);
+                if (r.skipped.length) toast('error', `${r.skipped.length} not created: ${r.skipped[0].error}`);
               } finally {
                 await loadAll();
               }
@@ -803,6 +821,9 @@ const Panel: React.FC = () => {
     </AppCtx.Provider>
   );
 };
+
+/** Fingerprints without a real graphics card go to the end of every list. */
+const weakLast = (list: FingerprintResource[] = []) => [...list].sort((a, b) => Number(!!a.softwareGpu) - Number(!!b.softwareGpu));
 
 export const App: React.FC = () => (
   <UIProvider>

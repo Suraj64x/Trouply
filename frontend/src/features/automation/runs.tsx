@@ -70,7 +70,7 @@ const RunRow: React.FC<{ run: Run; open: boolean; onToggle: () => void; onRerun:
           <span className="aut-run-name">
             <span className="name">{run.scriptName}</span>
             <span className="sub" title={ids.join('\n')}>
-              {ids.length} profile{ids.length > 1 ? 's' : ''} · {who}
+              {ids.length} profile{ids.length > 1 ? 's' : ''}: {who}
             </span>
           </span>
         </button>
@@ -85,7 +85,7 @@ const RunRow: React.FC<{ run: Run; open: boolean; onToggle: () => void; onRerun:
               <Loader2 size={11} className="spin" /> {done}/{rs.length}
             </span>
           )}
-          {ok > 0 && <span className="badge label">{ok} ok</span>}
+          {ok > 0 && <span className="badge live">{ok} ok</span>}
           {failed > 0 && <span className="badge error">{failed} failed</span>}
           {stopped > 0 && <span className="badge warn">{stopped} stopped</span>}
         </span>

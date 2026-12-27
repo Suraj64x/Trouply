@@ -317,6 +317,7 @@ async function viewSessions() {
 
 async function editCsv() {
   const { input } = await prompts();
+  require("./manager").flushSheet();
   openSessionCsv();
   notice("CSV opened — edit, save, then press enter", mute);
   await input({ message: mint("Press enter to sync") });

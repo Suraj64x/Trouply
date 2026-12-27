@@ -50,7 +50,7 @@ export interface SessionRecord {
   geolocation?: 'block' | 'spoof';
   /** 'masked' (default): sites see the proxy's IP, no STUN request leaves this computer. 'off': no WebRTC outside the proxy at all. */
   webrtc?: 'masked' | 'off';
-  /** Last leak check: verdict and the rows that failed. */
+  /** Last profile check: verdict and the rows that failed. */
   leakCheck?: { at: string; verdict: 'clean' | 'check' | 'leak'; failed: string[] };
   createdAt: string;
   updatedAt: string;
@@ -113,6 +113,8 @@ export interface FingerprintResource {
   viewport: string;
   webglVendor: string;
   webglRenderer: string;
+  /** No real graphics card: sites rarely see that from a real computer. */
+  softwareGpu?: boolean;
   hardwareConcurrency: number;
   deviceMemory: number;
   lang: string;
@@ -200,8 +202,10 @@ export interface AccentOption {
   ink: string;
 }
 
+/** The first one is the default, and the fallback for a stored id that is gone (the old 'emerald'). */
 export const ACCENTS: AccentOption[] = [
-  { id: 'emerald', label: 'Emerald', color: '#34d399', ink: '#04150d' },
+  { id: 'coral', label: 'Coral', color: '#ff5b4a', ink: '#1b1c1f' },
+  { id: 'green', label: 'Green', color: '#34d399', ink: '#04150d' },
   // Deep enough that white text on a primary button clears 4.5:1.
   { id: 'blue', label: 'Blue', color: '#2563eb', ink: '#ffffff' },
   { id: 'violet', label: 'Violet', color: '#7c3aed', ink: '#ffffff' },
@@ -210,6 +214,3 @@ export const ACCENTS: AccentOption[] = [
   { id: 'cyan', label: 'Cyan', color: '#22d3ee', ink: '#03171b' },
   { id: 'slate', label: 'Slate', color: '#94a3b8', ink: '#0b0f14' },
 ];
-
-/** Profile colour swatches. */
-export const SWATCHES = ['#34d399', '#3b82f6', '#8b5cf6', '#f5b544', '#f43f5e', '#22d3ee', '#f97316', '#a3a3a3'];

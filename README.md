@@ -18,9 +18,6 @@ You run them all from one window.
 
 </div>
 
-> [!NOTE]
-> The pictures and test results on this page are from **version 1.3.0**. The code in this repository is still **1.2.0**, which looks different and runs on a Firefox engine. The 1.3.0 code follows.
-
 <br/>
 
 ## ✨ What it does
@@ -170,10 +167,11 @@ There is no ready-made download yet, so you run Trouply from its code.
 
 ```powershell
 git clone https://github.com/Suraj64x/Trouply.git
-cd Trouply
-npm install
-npm --prefix backend install
-npm --prefix frontend install
+cd Trouply\backend
+npm ci
+cd ..\frontend
+npm ci
+cd ..
 py -3.11 -m venv .venv
 .venv\Scripts\pip install -r requirements.txt
 ```
@@ -192,7 +190,7 @@ npm run app
 
 You can also double-click `Trouply.exe`, or run `npm start` to open the panel in your own browser at `http://127.0.0.1:47301`.
 
-**4️⃣ Add a browser** in **Settings** (**Browsers** in 1.3.0, **Browser engine** in 1.2.0), paste your proxies in **Proxies** (one per profile), and create your first profile 🎉
+**4️⃣ Add a browser** in **Settings → Browsers**, paste your proxies in **Proxies** (one per profile), and create your first profile 🎉
 
 <br/>
 

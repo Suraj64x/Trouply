@@ -3,6 +3,7 @@
 const path = require("path");
 const crypto = require("crypto");
 const browsers = require("../browsers");
+const { softwareGpu } = require("../fingerprint");
 
 // Everything handle.rpc understands (ENGINE.md §1). The worker itself rejects an unknown op,
 // so an op the engine team has not shipped yet fails with a readable error, not a 500.
@@ -25,9 +26,11 @@ const DEFAULT_CHECK_PAGES = [
 ];
 
 /*
- * Leak check. The browser part runs in a throwaway tab of the profile (any engine with
+ * Profile check. The browser part runs in a throwaway tab of the profile (any engine with
  * automation) and reports what sites see; the server part learns this machine's real IPs and
  * DNS resolvers over its own, unproxied connection. A leak is the real one showing up inside.
+ * The device part (canvas, WebGL, audio) is kept on the record, so the next check can tell
+ * whether the profile is still the same device, and whether another profile looks like it.
  */
 // A plain page with no content policy: Firefox shows JSON in its privileged viewer, whose
 // policy blocks the probe's fetches, so the probes run from here instead (all send CORS *).
@@ -41,38 +44,96 @@ const LEAK_SCRIPT = `async (session) => {
     try { const r = await fetch(url + (url.includes('?') ? '&' : '?') + '_=' + Date.now(), { signal: c.signal }); return await r.json(); }
     catch { return null; } finally { clearTimeout(t); }
   };
-  const out = { ipv4: null, ipv6: null, webrtc: { public: [], local: [], mdns: 0, error: null }, dns: [], geolocation: 'unavailable',
+  const out = { ipv4: null, ipv6: null, webrtc: { public: [], local: [], mdns: 0, error: null }, geolocation: 'unavailable', device: {},
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, language: navigator.language, languages: [...(navigator.languages || [])] };
-  const [v4, v6] = await Promise.all([get('https://api.ipify.org?format=json', 9000), get('https://api6.ipify.org?format=json', 7000)]);
-  out.ipv4 = v4 && v4.ip && !v4.ip.includes(':') ? v4.ip : null;
-  out.ipv6 = v6 && v6.ip && v6.ip.includes(':') ? v6.ip : null;
-  try {
-    const pc = new RTCPeerConnection({ iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }] });
-    const seen = new Set();
-    pc.onicecandidate = (e) => { if (e.candidate && e.candidate.candidate) seen.add(e.candidate.candidate); };
-    pc.createDataChannel('probe');
-    await pc.setLocalDescription(await pc.createOffer());
-    await new Promise((done) => {
-      const t = setTimeout(done, 5000);
-      pc.onicegatheringstatechange = () => { if (pc.iceGatheringState === 'complete') { clearTimeout(t); done(); } };
-    });
-    for (const line of ((pc.localDescription && pc.localDescription.sdp) || '').split(/\\r?\\n/)) if (line.startsWith('a=candidate:')) seen.add(line.slice(2));
-    pc.close();
-    const pub = new Set(), loc = new Set();
-    for (const c of seen) {
-      const f = c.split(' '); const addr = f[4]; const typ = f[f.indexOf('typ') + 1];
-      if (!addr) continue;
-      if (addr.endsWith('.local')) { out.webrtc.mdns++; continue; }
-      (typ === 'host' ? loc : pub).add(addr);
+  const ips = async () => {
+    const [v4, v6] = await Promise.all([get('https://api.ipify.org?format=json', 9000), get('https://api6.ipify.org?format=json', 7000)]);
+    out.ipv4 = v4 && v4.ip && !v4.ip.includes(':') ? v4.ip : null;
+    out.ipv6 = v6 && v6.ip && v6.ip.includes(':') ? v6.ip : null;
+  };
+  const webrtc = async () => {
+    try {
+      const pc = new RTCPeerConnection({ iceServers: [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }] });
+      const seen = new Set();
+      pc.onicecandidate = (e) => { if (e.candidate && e.candidate.candidate) seen.add(e.candidate.candidate); };
+      pc.createDataChannel('probe');
+      await pc.setLocalDescription(await pc.createOffer());
+      await new Promise((done) => {
+        const t = setTimeout(done, 5000);
+        pc.onicegatheringstatechange = () => { if (pc.iceGatheringState === 'complete') { clearTimeout(t); done(); } };
+      });
+      for (const line of ((pc.localDescription && pc.localDescription.sdp) || '').split(/\\r?\\n/)) if (line.startsWith('a=candidate:')) seen.add(line.slice(2));
+      pc.close();
+      const pub = new Set(), loc = new Set();
+      for (const c of seen) {
+        const f = c.split(' '); const addr = f[4]; const typ = f[f.indexOf('typ') + 1];
+        if (!addr) continue;
+        if (addr.endsWith('.local')) { out.webrtc.mdns++; continue; }
+        (typ === 'host' ? loc : pub).add(addr);
+      }
+      out.webrtc.public = [...pub]; out.webrtc.local = [...loc];
+    } catch (e) { out.webrtc.error = String((e && e.message) || e); }
+  };
+  // Looking the names up is the test; the server reads who asked (dnsSeen).
+  const dns = () => Promise.all([1, 2, 3, 4, 5, 6].map((n) => fetch('https://' + n + '.' + session + '.bash.ws/', { mode: 'no-cors', cache: 'no-store', signal: AbortSignal.timeout(6000) }).catch(() => {})));
+  // What makes one device look different from another. Each is read twice: a value that changes
+  // between two reads gives a spoofed browser away, so it has to be steady.
+  const hash = async (data) => {
+    const d = await crypto.subtle.digest('SHA-256', typeof data === 'string' ? new TextEncoder().encode(data) : data);
+    return [...new Uint8Array(d)].slice(0, 5).map((b) => b.toString(16).padStart(2, '0')).join('');
+  };
+  const twice = async (key, read) => {
+    try { const a = await read(); out.device[key] = { ...out.device[key], id: a, steady: a === (await read()) }; }
+    catch (e) { out.device[key] = { error: String((e && e.message) || e) }; }
+  };
+  const canvas = () => {
+    const c = document.createElement('canvas'); c.width = 260; c.height = 60;
+    const g = c.getContext('2d');
+    g.textBaseline = 'top'; g.font = '17px Arial'; g.fillStyle = '#f60'; g.fillRect(110, 4, 90, 34);
+    g.fillStyle = '#069'; g.fillText('Profile check \u{1F3AD} 1.0', 4, 9);
+    g.fillStyle = 'rgba(102,204,0,.7)'; g.fillText('Profile check \u{1F3AD} 1.0', 7, 24);
+    g.beginPath(); g.arc(225, 30, 22, 0, 6.3); g.fill();
+    return hash(c.toDataURL());
+  };
+  const webgl = () => {
+    const c = document.createElement('canvas'); c.width = c.height = 64;
+    const gl = c.getContext('webgl');
+    if (!gl) throw new Error('WebGL is off');
+    const info = gl.getExtension('WEBGL_debug_renderer_info');
+    const gpu = gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER);
+    const prog = gl.createProgram();
+    for (const [type, src] of [[gl.VERTEX_SHADER, 'attribute vec2 p;varying vec2 v;void main(){v=p;gl_Position=vec4(p,0,1);}'], [gl.FRAGMENT_SHADER, 'precision mediump float;varying vec2 v;void main(){gl_FragColor=vec4(sin(v.x*9.)*.5+.5,v.y*.5+.5,fract(v.x*v.y*7.),1);}']]) {
+      const sh = gl.createShader(type); gl.shaderSource(sh, src); gl.compileShader(sh); gl.attachShader(prog, sh);
     }
-    out.webrtc.public = [...pub]; out.webrtc.local = [...loc];
-  } catch (e) { out.webrtc.error = String((e && e.message) || e); }
-  const rnd = () => Math.random().toString(36).slice(2, 10);
-  const probes = await Promise.all(Array.from({ length: 6 }, () => get('https://' + session + '-' + rnd() + '.ipleak.net/dnsdetection/', 9000)));
-  const resolvers = new Set();
-  for (const p of probes) if (p && p.ip) for (const ip of Object.keys(p.ip)) resolvers.add(ip);
-  out.dns = [...resolvers];
-  out.dnsProbes = probes.filter(Boolean).length;
+    gl.linkProgram(prog); gl.useProgram(prog);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, 0, 1]), gl.STATIC_DRAW);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(gl.getAttribLocation(prog, 'p'), 2, gl.FLOAT, false, 0, 0);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    const px = new Uint8Array(64 * 64 * 4); gl.readPixels(0, 0, 64, 64, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    out.device.webgl = { gpu };
+    return hash(gpu + px.join());
+  };
+  const audio = async () => {
+    const ac = new OfflineAudioContext(1, 5000, 44100);
+    const o = ac.createOscillator(); o.type = 'triangle'; o.frequency.value = 10000;
+    const k = ac.createDynamicsCompressor(); o.connect(k); k.connect(ac.destination); o.start(0);
+    return hash((await ac.startRendering()).getChannelData(0).slice(4500));
+  };
+  const about = "[navigator.userAgent, navigator.platform, navigator.hardwareConcurrency, navigator.language, Intl.DateTimeFormat().resolvedOptions().timeZone]";
+  const worker = () => new Promise((done) => {
+    const w = new Worker(URL.createObjectURL(new Blob(['postMessage(' + about + ')'])));
+    const end = (v) => { clearTimeout(t); w.terminate(); done(v); };
+    const t = setTimeout(end, 4000, null);
+    w.onmessage = (e) => end(e.data); w.onerror = () => end(null);
+  });
+  const device = async () => {
+    await twice('canvas', canvas); await twice('webgl', webgl); await twice('audio', audio);
+    out.device.page = [navigator.userAgent, navigator.platform, navigator.hardwareConcurrency, navigator.language, out.timezone];
+    out.device.screen = screen.width + '×' + screen.height;
+    out.device.worker = await worker().catch(() => null);
+  };
+  await Promise.all([ips(), webrtc(), dns(), device()]);
   try { out.geolocation = (await navigator.permissions.query({ name: 'geolocation' })).state; } catch {}
   return out;
 }`;
@@ -115,6 +176,13 @@ module.exports = function register(app, deps) {
     if (typeof v !== "boolean") throw new Error("trafficSaver must be true or false");
     return v;
   });
+
+  // Every launch of a profile with a proxy: its tunnel refuses the hosts in trackers.js.
+  appSettings.register("blockTrackers", false, (v) => {
+    if (typeof v !== "boolean") throw new Error("blockTrackers must be true or false");
+    return v;
+  });
+  orchestrator.launchOpts = () => ({ blockTrackers: deps.readApp().blockTrackers });
 
   // One Playwright op on a running profile, for curl/Python/Node callers. The automation door on
   // every engine; Stealth Firefox has no other (its engine lives inside the app's worker).
@@ -162,9 +230,7 @@ module.exports = function register(app, deps) {
       const error =
         b?.kind === "stealth"
           ? "Stealth Firefox has no CDP endpoint: its engine runs inside the app's worker. Use POST /api/sessions/:id/op"
-          : b?.kind === "firefox-manual"
-            ? `${b.name} has no CDP endpoint: it is a manual-only browser`
-            : "profile is not running — launch it first";
+          : "profile is not running — launch it first";
       return res.status(409).json({ error });
     }
     try {
@@ -177,7 +243,7 @@ module.exports = function register(app, deps) {
     }
   });
 
-  /* ---------------- leak check ---------------- */
+  /* ---------------- profile check ---------------- */
 
   const getJson = async (url, ms = 8000) => {
     try {
@@ -187,26 +253,30 @@ module.exports = function register(app, deps) {
       return null;
     }
   };
-  const dnsProbe = (session) => `https://${session}-${crypto.randomBytes(4).toString("hex")}.ipleak.net/dnsdetection/`;
+  // bash.ws lists the resolvers that looked up <n>.<id>.bash.ws. (ipleak.net's test, used before,
+  // answers with an empty list since December 2026.)
+  const dnsId = () => crypto.randomBytes(8).toString("hex");
+  const dnsSeen = async (id) => {
+    const seen = await getJson(`https://bash.ws/dnsleak/test/${id}?json`);
+    return Array.isArray(seen) ? seen.filter((x) => x.type === "dns").map((x) => x.ip) : []; // { error } when nobody asked
+  };
 
   // This machine's own view over its direct connection: its real IPs, and the resolvers its
   // lookups arrive from. It changes rarely, so checks a few minutes apart share it.
   let baseline = null;
   async function machineBaseline() {
     if (baseline && Date.now() - baseline.at < 10 * 60_000) return baseline;
-    const session = crypto.randomBytes(20).toString("hex");
-    const [v4, v6, ...probes] = await Promise.all([
+    const id = dnsId();
+    const [v4, v6] = await Promise.all([
       getJson("https://api.ipify.org?format=json"),
       getJson("https://api6.ipify.org?format=json", 6000),
-      ...Array.from({ length: 4 }, () => getJson(dnsProbe(session))),
+      ...[1, 2, 3, 4, 5, 6].map((n) => fetch(`https://${n}.${id}.bash.ws/`, { signal: AbortSignal.timeout(6000) }).catch(() => {})),
     ]);
-    const resolvers = new Set();
-    for (const p of probes) if (p?.ip) for (const ip of Object.keys(p.ip)) resolvers.add(ip);
     baseline = {
       at: Date.now(),
       ipv4: v4?.ip && !String(v4.ip).includes(":") ? v4.ip : null,
       ipv6: v6?.ip && String(v6.ip).includes(":") ? v6.ip : null,
-      resolvers: [...resolvers],
+      resolvers: await dnsSeen(id),
     };
     return baseline;
   }
@@ -229,24 +299,26 @@ module.exports = function register(app, deps) {
     }
   };
 
-  /** The user's leak table: each row is pass (as wanted), fail (a leak) or warn (can't confirm). */
-  function judge(page, base, geo, rec) {
+  /** The check's table: each row is pass (as wanted), fail (a leak) or warn (look at it). `now` is
+   *  this check's device, `last` the previous one's, `twins` the profiles that look the same. */
+  function judge(page, base, geo, rec, now, last, twins) {
     const rows = [];
     const add = (key, label, value, status, note = "") => rows.push({ key, label, value, status, note });
     const real = new Set([base.ipv4, base.ipv6].filter(Boolean));
     const proxied = Boolean(rec?.proxy?.host);
+    const bypass = (what) => (proxied ? what : "This profile has no proxy");
 
     if (!page.ipv4) add("ipv4", "Remote IPv4", "—", "warn", "No answer through the proxy");
-    else if (real.has(page.ipv4)) add("ipv4", "Remote IPv4", page.ipv4, "fail", proxied ? "Your real IP: the proxy is bypassed" : "Your real IP: this profile has no proxy");
+    else if (real.has(page.ipv4)) add("ipv4", "Remote IPv4", page.ipv4, "fail", bypass("Your real IP: the proxy is bypassed"));
     else add("ipv4", "Remote IPv4", page.ipv4, "pass", geo ? [geo.city, geo.country].filter(Boolean).join(", ") : "The proxy's IP");
 
     if (!page.ipv6) add("ipv6", "Remote IPv6", "None", "pass", "No IPv6 route");
-    else if (real.has(page.ipv6)) add("ipv6", "Remote IPv6", page.ipv6, "fail", "Your real IPv6 bypasses the proxy");
+    else if (real.has(page.ipv6)) add("ipv6", "Remote IPv6", page.ipv6, "fail", bypass("Your real IPv6 bypasses the proxy"));
     else add("ipv6", "Remote IPv6", page.ipv6, "pass", "The proxy's IPv6");
 
     const pub = page.webrtc?.public || [];
     const leaked = pub.filter((ip) => real.has(ip));
-    if (leaked.length) add("webrtc", "WebRTC public IP", leaked.join(", "), "fail", "Your real IP is exposed through WebRTC");
+    if (leaked.length) add("webrtc", "WebRTC public IP", leaked.join(", "), "fail", bypass("Your real IP is exposed through WebRTC"));
     else if (!pub.length) add("webrtc", "WebRTC public IP", "None", "pass", page.webrtc?.error ? "WebRTC unavailable" : proxied ? "WebRTC only through the proxy" : "No public candidate");
     else if (pub.every((ip) => ip === page.ipv4 || ip === page.ipv6)) add("webrtc", "WebRTC public IP", pub.join(", "), "pass", "Same as the proxy");
     else add("webrtc", "WebRTC public IP", pub.join(", "), "warn", "Not your IP, but not the proxy's either");
@@ -257,8 +329,8 @@ module.exports = function register(app, deps) {
 
     const dns = page.dns || [];
     const ownDns = new Set(base.resolvers || []);
-    if (!dns.length) add("dns", "DNS", "—", "warn", page.dnsProbes ? "No resolver reported" : "The DNS test service didn't answer");
-    else if (dns.some((ip) => ownDns.has(ip))) add("dns", "DNS", dns.join(", "), "fail", "Your own resolver answered: lookups bypass the proxy");
+    if (!dns.length) add("dns", "DNS", "—", "warn", "The DNS test service didn't answer");
+    else if (dns.some((ip) => ownDns.has(ip))) add("dns", "DNS", dns.join(", "), "fail", bypass("Your own resolver answered: lookups bypass the proxy"));
     else if (!ownDns.size) add("dns", "DNS", dns.join(", "), "warn", "Your own resolver couldn't be measured to compare");
     else add("dns", "DNS", dns.join(", "), "pass", "Not your ISP's resolver");
 
@@ -268,16 +340,38 @@ module.exports = function register(app, deps) {
       add("geo", "Geolocation API", "Allowed", spoof ? "pass" : "fail", spoof ? "Spoofed to the proxy's location" : "Sites can read a location without asking");
     } else add("geo", "Geolocation API", g === "denied" ? "Blocked" : g === "prompt" ? "Asks first" : "Unavailable", "pass", g === "prompt" ? "Not granted" : "");
 
-    if (!geo?.timezone) add("tz", "Timezone", page.timezone || "—", "warn", "Proxy location unknown");
-    else if (geo.timezone === page.timezone || offsetOf(geo.timezone) === offsetOf(page.timezone)) add("tz", "Timezone", page.timezone, "pass", "Matches the proxy's location");
-    else add("tz", "Timezone", page.timezone, "fail", `The proxy is in ${geo.timezone}`);
+    if (!geo?.timezone) add("tz", "Timezone", page.timezone || "—", "warn", "The location of the IP is unknown");
+    else if (geo.timezone === page.timezone || offsetOf(geo.timezone) === offsetOf(page.timezone)) add("tz", "Timezone", page.timezone, "pass", "Matches the location of the IP");
+    else add("tz", "Timezone", page.timezone, "fail", `The IP is in ${geo.timezone}`);
 
     const lang = page.language || page.languages?.[0] || "";
     const [code, region] = lang.split("-");
-    if (!geo?.countryCode) add("lang", "Language", lang || "—", "warn", "Proxy location unknown");
+    if (!geo?.countryCode) add("lang", "Language", lang || "—", "warn", "The location of the IP is unknown");
     else if (region?.toUpperCase() === geo.countryCode || (COUNTRY_LANGS[geo.countryCode] || []).includes(String(code).toLowerCase())) {
       add("lang", "Language", (page.languages || [lang]).join(", "), "pass", `Consistent with ${geo.country}`);
     } else add("lang", "Language", (page.languages || [lang]).join(", "), "warn", `Unusual for ${geo.country}`);
+
+    const dev = page.device || {};
+    const gpu = String(dev.webgl?.gpu || "").replace(/^ANGLE \((?:[^,()]+, )?/, "").replace(/ (Direct3D|OpenGL|D3D|vs_).*$/, "");
+    const software = softwareGpu(gpu);
+    for (const [key, label] of [["canvas", "Canvas"], ["webgl", "Graphics card"], ["audio", "Audio"]]) {
+      const d = dev[key] || {};
+      const value = (key === "webgl" && gpu) || d.id || "—";
+      if (!d.id) add(key, label, value, "warn", d.error || "Couldn't be read");
+      else if (!d.steady) add(key, label, value, "warn", "Changes on every read, which stands out");
+      else if (last?.[key] && last[key] !== d.id) add(key, label, value, "warn", "Not the same as at the last check");
+      else if (key === "webgl" && software) add(key, label, value, "warn", "Software graphics: few real computers show this");
+      else add(key, label, value, "pass", last?.[key] ? "Same as last time" : "Steady");
+    }
+
+    const [ua = "", , cores] = dev.page || [];
+    const name = /(Firefox|Edg|OPR|Chrome)\/(\d+)/.exec(ua.replace(/Chrome(?=.*(Edg|OPR)\/)/, ""));
+    const about = [name && `${{ Edg: "Edge", OPR: "Opera" }[name[1]] || name[1]} ${name[2]}`, cores && `${cores} cores`, dev.screen].filter(Boolean).join(", ") || "—";
+    const differs = ["browser", "platform", "cores", "language", "timezone"].filter((_, i) => dev.worker && dev.worker[i] !== dev.page[i]);
+    if (!dev.worker) add("device", "Device", about, "warn", "Background scripts couldn't be compared");
+    else if (differs.length) add("device", "Device", about, "warn", `Background scripts see another ${differs.join(", ")}`);
+    else if (twins.length) add("device", "Device", about, "warn", `Looks the same as ${twins[0]}${twins.length > 1 ? ` and ${twins.length - 1} more` : ""}`);
+    else add("device", "Device", about, "pass", "The same everywhere on a page");
 
     return rows;
   }
@@ -288,13 +382,14 @@ module.exports = function register(app, deps) {
     const live = orchestrator.live.get(id);
     if (!live) return res.status(404).json({ error: "profile is not running — launch it first" });
     const rec = deps.manager.getSession(id);
+    const lookups = dnsId();
     const [base, page] = await Promise.all([
       machineBaseline(),
       (async () => {
         let tab = null;
         try {
           tab = await live.handle.rpc("new_tab", { url: LEAK_PAGE }, 60_000 + START_ALLOWANCE_MS);
-          return await live.handle.rpc("eval", { code: LEAK_SCRIPT, arg: crypto.randomBytes(20).toString("hex"), pageId: tab?.pageId }, 90_000);
+          return await live.handle.rpc("eval", { code: LEAK_SCRIPT, arg: lookups, pageId: tab?.pageId }, 90_000);
         } catch (err) {
           return { error: err.message };
         } finally {
@@ -303,19 +398,26 @@ module.exports = function register(app, deps) {
         }
       })(),
     ]);
-    if (page.error) return res.status(409).json({ error: `The leak check couldn't run in this browser: ${page.error}` });
-    const geo = page.ipv4 ? await ipGeo(page.ipv4) : null;
-    const rows = judge(page, base, geo, rec);
+    if (page.error) return res.status(409).json({ error: `The profile check couldn't run in this browser: ${page.error}` });
+    let geo;
+    [geo, page.dns] = await Promise.all([page.ipv4 ? ipGeo(page.ipv4) : null, dnsSeen(lookups)]);
+    const ids = Object.fromEntries(["canvas", "webgl", "audio"].map((k) => [k, page.device?.[k]?.id]));
+    // Another browser, fingerprint or browser version is meant to look different: start afresh.
+    const now = { ...ids, setup: [rec?.browser, rec?.fingerprint?.file, rec?.seed, page.device?.page?.[0]].join("|") };
+    const last = rec?.leakCheck?.device?.setup === now.setup ? rec.leakCheck.device : null;
+    const same = (d) => d && ids.canvas && ["canvas", "webgl", "audio"].every((k) => d[k] === ids[k]);
+    const twins = deps.manager.listSessions().filter((s) => s.id !== id && same(s.leakCheck?.device)).map((s) => s.id);
+    const rows = judge(page, base, geo, rec, now, last, twins);
     const verdict = rows.some((r) => r.status === "fail") ? "leak" : rows.some((r) => r.status === "warn") ? "check" : "clean";
     const at = new Date().toISOString();
     const failed = rows.filter((r) => r.status === "fail").map((r) => r.label);
     deps.log(
       verdict === "leak" ? "error" : verdict === "check" ? "warn" : "success",
       "PROXY",
-      verdict === "clean" ? "Leak check: clean" : verdict === "leak" ? `Leak check: ${failed.join(", ")} leaking` : "Leak check: passed with warnings",
+      verdict === "clean" ? "Profile check: all good" : verdict === "leak" ? `Profile check: ${failed.join(", ")} leaking` : "Profile check: passed with warnings",
       id
     );
-    deps.manager.saveSessionPatch(id, { leakCheck: { at, verdict, failed } }).catch(() => {});
+    deps.manager.saveSessionPatch(id, { leakCheck: { at, verdict, failed, device: now } }).catch(() => {});
     res.json({ at, verdict, rows, engine: rec?.browser || "stealth-firefox" });
   });
 };

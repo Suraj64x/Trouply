@@ -1,6 +1,5 @@
 import React from 'react';
 import type { SessionRecord } from './types';
-import { contributions as engine } from './features/engine';
 import { contributions as home } from './features/home';
 import { contributions as proxies } from './features/proxies';
 import { contributions as organize } from './features/organize';
@@ -56,7 +55,6 @@ export interface Contributions {
 }
 
 const FEATURES: Array<[string, Contributions]> = [
-  ['engine', engine],
   ['home', home],
   ['proxies', proxies],
   ['organize', organize],

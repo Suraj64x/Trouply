@@ -2,7 +2,7 @@ import type { Contributions } from '../../contributions';
 import { BulkBrowser, EnginesSection } from './parts';
 import './engines.css';
 
-// Browser engines: which browser each profile runs on (Stealth Firefox, Chromium builds, …).
+// Browser engines: which browser each profile runs on (Chrome, the ones it can download, other Chromium builds).
 export { EngineSelect } from './parts';
 
 export const contributions: Contributions = {

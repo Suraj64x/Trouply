@@ -7,10 +7,10 @@ export const SHORTCUTS: Array<{ keys: string[]; label: string }> = [
   { keys: ['/'], label: 'Search' },
   { keys: ['Ctrl', 'K'], label: 'Search' },
   { keys: ['Ctrl', 'A'], label: 'Select all shown profiles' },
-  { keys: ['Ctrl', 'Enter'], label: 'Launch selected · run script in editor' },
+  { keys: ['Ctrl', 'Enter'], label: 'Start selected, or run the open script' },
   { keys: ['Ctrl', 'S'], label: 'Save script' },
   { keys: ['Delete'], label: 'Move selected to trash' },
-  { keys: ['Esc'], label: 'Clear selection · close panel' },
+  { keys: ['Esc'], label: 'Clear selection, close panel' },
   { keys: ['?'], label: 'Show shortcuts' },
 ];
 

@@ -102,9 +102,8 @@ module.exports = function register(app, deps) {
 
   /* ---------------- proxy changes ---------------- */
 
-  // PATCH /api/sessions/:id logs "Rebuilt fingerprint" for a proxy change (every profile has a
-  // fingerprint file), but before the record is saved — so compare a moment later, and again
-  // at every launch as the catch-all for edits that log nothing (sheet sync).
+  // Every proxy change made in the panel logs "Assigned host:port to id" once it is saved. Each
+  // launch compares again, as the catch-all for edits that log nothing (sheet sync).
   const proxyOf = (rec) => (rec?.proxy?.host ? `${rec.proxy.host}:${rec.proxy.port}` : "");
   const lastProxy = new Map();
   for (const s of manager.listSessions()) lastProxy.set(s.id, proxyOf(s));
@@ -217,10 +216,10 @@ module.exports = function register(app, deps) {
         if ((hit = /^Imported (\d+) of (\d+)/.exec(m))) append(id, "cookies_imported", { count: Number(hit[1]), total: Number(hit[2]) });
         break;
       case "FINGERPRINT":
-        if (/^Rebuilt fingerprint/.test(m)) {
-          append(id, "fingerprint_changed");
-          setTimeout(() => checkProxy(id), 150).unref?.();
-        }
+        if (/^Rebuilt fingerprint/.test(m)) append(id, "fingerprint_changed");
+        break;
+      case "PROXY":
+        if (/^Assigned /.test(m)) checkProxy(id);
         break;
       case "SESSION":
         if (/^Created profile/.test(m)) (append(id, "created"), remember(id));

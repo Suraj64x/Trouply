@@ -128,7 +128,7 @@ export const ApiView: React.FC<{ active: boolean }> = () => {
       </Toolbar>
       <div className="view">
         <p className="hint api-note">
-          Non-GET requests need the header <code>X-SMP: 1</code> · only this computer is accepted
+          Requests that change something need the header <code>X-SMP: 1</code>. Only this computer is accepted.
         </p>
         {/* A numbered list of calls beside the code card: picking one shows its code. */}
         <div className="api-how">
@@ -169,7 +169,7 @@ const CheckPageItems: React.FC<{ session: SessionRecord; close: () => void }> = 
         await apidocsApi.runOp(session.id, { op: 'new_tab', url });
         toast('success', `Opened ${hostOf(url)} in ${session.id}`);
       } else {
-        toast('info', 'Launching…');
+        toast('info', 'Starting…');
         await apidocsApi.launchAt(session.id, url);
       }
     } catch (err: any) {
@@ -194,29 +194,35 @@ const CheckPageItems: React.FC<{ session: SessionRecord; close: () => void }> = 
  * Settings
  * ------------------------------------------------------------------ */
 
-const BrowserSection: React.FC = () => {
+const Switch: React.FC<{ label: string; hint: string; name: 'trafficSaver' | 'blockTrackers' }> = ({ label, hint, name }) => {
   const { app, changeApp } = useApp();
   return (
     <div className="setting">
       <div>
-        <div className="row-label">Traffic saver</div>
-        <div className="hint">
-          Blocks images and autoplay on hidden and automated runs; normal launches are unaffected, because blocked images
-          are themselves a signal.
-        </div>
+        <div className="row-label">{label}</div>
+        <div className="hint">{hint}</div>
       </div>
       <label className="switch">
-        <input
-          type="checkbox"
-          checked={app?.trafficSaver === true}
-          disabled={!app}
-          onChange={(e) => changeApp({ trafficSaver: e.target.checked })}
-          aria-label="Traffic saver"
-        />
+        <input type="checkbox" checked={app?.[name] === true} disabled={!app} onChange={(e) => changeApp({ [name]: e.target.checked })} aria-label={label} />
       </label>
     </div>
   );
 };
+
+const BrowserSection: React.FC = () => (
+  <>
+    <Switch
+      label="Traffic saver"
+      hint="Blocks images and autoplay on hidden and automated runs; normal launches are unaffected, because blocked images are themselves a signal."
+      name="trafficSaver"
+    />
+    <Switch
+      label="Block ads and trackers"
+      hint="Saves proxy traffic: profiles with a proxy don't load the big ad and tracker hosts. Counts from a profile's next launch."
+      name="blockTrackers"
+    />
+  </>
+);
 
 const CheckPagesSection: React.FC = () => {
   const { app, changeApp } = useApp();
@@ -324,9 +330,9 @@ export const contributions: Contributions = {
       className="btn xs"
       onClick={() => openLeakCheck(live.map((s) => s.id))}
       disabled={!live.length}
-      title={live.length ? 'Check the running ones for IP, WebRTC and DNS leaks' : 'Launch them first'}
+      title={live.length ? 'Check the running ones for IP, WebRTC and DNS leaks' : 'Start them first'}
     >
-      <ShieldCheck size={12} /> Leak check
+      <ShieldCheck size={12} /> Profile check
     </button>
   ),
   settingsSections: [

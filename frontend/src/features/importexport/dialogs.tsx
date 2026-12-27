@@ -61,8 +61,8 @@ function useFinish() {
   const { toast } = useUI();
   return (created: number, skipped: number) => {
     void refresh.all();
-    if (!created && skipped) toast('error', `Nothing imported · ${plural(skipped, 'skipped item')}`);
-    else toast(skipped ? 'info' : 'success', `Imported ${plural(created, 'profile')}${skipped ? ` · ${skipped} skipped` : ''}`);
+    if (!created && skipped) toast('error', `Nothing imported, ${plural(skipped, 'skipped item')}`);
+    else toast(skipped ? 'info' : 'success', `Imported ${plural(created, 'profile')}${skipped ? `, ${skipped} skipped` : ''}`);
     return !skipped;
   };
 }
@@ -271,7 +271,7 @@ const ImportWizard: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     return (
       <Modal title="Import profiles" width={720} onClose={onClose} footer={<button className="btn primary" onClick={onClose}>Done</button>}>
         <p>
-          Created <b className="num-inline">{result.created}</b> · skipped <b className="num-inline">{result.skipped.length}</b>
+          Created <b className="num-inline">{result.created}</b>, skipped <b className="num-inline">{result.skipped.length}</b>
         </p>
         <SkipList items={result.skipped} />
       </Modal>
@@ -299,7 +299,7 @@ const ImportWizard: React.FC<{ onClose: () => void }> = ({ onClose }) => {
       )}
       {step === 2 && (
         <button className="btn primary" onClick={create} disabled={!valid.length || !!busy}>
-          {busy ? <Busy text={busy} /> : `Create ${valid.length}`}
+          {busy ? <Busy text={busy} /> : `Create ${valid.length || ''}`}
         </button>
       )}
     </>
@@ -332,7 +332,7 @@ const ImportWizard: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                 {file.name}
               </span>
               <span className="hint num-inline">
-                {plural(data.length, 'row')} · {fmtBytes(file.bytes)}
+                {plural(data.length, 'row')}, {fmtBytes(file.bytes)}
               </span>
               <button className="btn xs" onClick={async () => load(await pickFiles('.csv,.txt,.tsv'))}>
                 Replace
@@ -401,7 +401,7 @@ const ImportWizard: React.FC<{ onClose: () => void }> = ({ onClose }) => {
                 <div key={j} className="ie-map-row" data-ignored={c === 'ignore' || undefined}>
                   <div className="ie-map-name">
                     <b className="ie-ellipsis">{head?.[j] || `Column ${j + 1}`}</b>
-                    <span className="hint ie-ellipsis mono">{samples.join(' · ') || 'empty'}</span>
+                    <span className="hint ie-ellipsis mono">{samples.join(', ') || 'empty'}</span>
                   </div>
                   <Picker
                     block
@@ -581,7 +581,7 @@ const CookieFiles: React.FC<{ onClose: () => void }> = ({ onClose }) => {
               Cancel
             </button>
             <button className="btn primary" onClick={create} disabled={!ready.length || !!busy}>
-              {busy ? <Busy text={busy} /> : `Create ${ready.length}`}
+              {busy ? <Busy text={busy} /> : `Create ${ready.length || ''}`}
             </button>
           </>
         )
@@ -689,7 +689,7 @@ const SmpImport: React.FC<{ onClose: () => void }> = ({ onClose }) => {
             {done ? 'Close' : 'Cancel'}
           </button>
           <button className="btn primary" onClick={run} disabled={!pending || running}>
-            {running ? <Busy text="Importing…" /> : done && pending ? `Retry ${pending}` : `Import ${pending}`}
+            {running ? <Busy text="Importing…" /> : done && pending ? `Retry ${pending}` : `Import ${pending || ''}`}
           </button>
         </>
       }
@@ -771,8 +771,8 @@ const ExportDialog: React.FC<{ ids: string[]; onClose: () => void }> = ({ ids, o
       // One click per file; the browser may ask once to allow several downloads.
       res.files.forEach((f, i) => setTimeout(() => download(f.url), i * 250));
       if (res.files.length)
-        toast(res.skipped.length ? 'info' : 'success', `Exported ${plural(res.files.length, 'profile')}${res.skipped.length ? ` · ${res.skipped.length} skipped` : ''}`);
-      else toast('error', `Nothing exported${res.skipped[0] ? ` · ${res.skipped[0].error}` : ''}`);
+        toast(res.skipped.length ? 'info' : 'success', `Exported ${plural(res.files.length, 'profile')}${res.skipped.length ? `, ${res.skipped.length} skipped` : ''}`);
+      else toast('error', `Nothing exported${res.skipped[0] ? `: ${res.skipped[0].error}` : ''}`);
     } catch (e) {
       toast('error', `Export failed: ${errMsg(e)}`);
     } finally {

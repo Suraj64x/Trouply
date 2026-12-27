@@ -222,12 +222,13 @@ function reply(res, code) {
 const refuse = (sock, status) => sock.end(`HTTP/1.1 ${status}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`, () => sock.destroy());
 
 /**
- * startTunnel(upstream, { onError, onStats } = {}) → Promise<{ port, url, close(), stats() }>
+ * startTunnel(upstream, { onError, onStats, block } = {}) → Promise<{ port, url, close(), stats() }>
  * onError(err) runs for every connection the upstream could not carry (the browser got a 502);
- * onStats(stats()) whenever a tunnel opens or closes or an error is recorded. close() destroys
+ * onStats(stats()) whenever a tunnel opens or closes or an error is recorded. A host for which
+ * block(host) is true gets a 403 and never reaches the upstream (trackers.js). close() destroys
  * every socket and resolves once the port is free and every tunnel has closed; it is idempotent.
  */
-function startTunnel(upstream, { onError, onStats } = {}) {
+function startTunnel(upstream, { onError, onStats, block } = {}) {
   const up = { ...upstream };
   if (!HANDSHAKES[up.scheme] || !bare(up.host) || !validPort(Number(up.port))) {
     return Promise.reject(new Error("invalid upstream proxy: expected { scheme: http|https|socks4|socks5, host, port }"));
@@ -281,6 +282,7 @@ function startTunnel(upstream, { onError, onStats } = {}) {
     const host = bare(req.url.slice(0, i));
     const port = /^\d{1,5}$/.test(req.url.slice(i + 1)) ? Number(req.url.slice(i + 1)) : 0;
     if (i < 1 || !validHost(host) || !validPort(port)) return refuse(client, "400 Bad Request");
+    if (block?.(host)) return refuse(client, "403 Forbidden");
     const ac = new AbortController();
     client.once("close", () => ac.abort());
     let s;
@@ -313,6 +315,7 @@ function startTunnel(upstream, { onError, onStats } = {}) {
       u = new URL(origin);
     } catch {}
     if (!u || !validHost(bare(u.hostname))) return reply(res, 400);
+    if (block?.(bare(u.hostname))) return reply(res, 403);
     const forward = FORWARDS.has(up.scheme);
     const ac = new AbortController();
     res.once("close", () => ac.abort());

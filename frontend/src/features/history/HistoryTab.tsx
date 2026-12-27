@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import type { SessionRecord } from '../../types';
 import { useApp, useEvent } from '../../app-context';
-import { Empty, Pager, ago, usePaged, useStored, useUI } from '../../ui';
+import { Empty, Pager, ago, firstLine, usePaged, useStored, useUI } from '../../ui';
 import { historyApi } from './api';
 import type { HistoryEvent, HistoryResponse, Snapshot } from './types';
 
@@ -27,7 +27,7 @@ const GROUPS: Record<Exclude<Filter, 'all'>, string[]> = {
 };
 const FILTERS: Array<[Filter, string]> = [
   ['all', 'All'],
-  ['launches', 'Launches'],
+  ['launches', 'Starts'],
   ['scripts', 'Scripts'],
   ['cookies', 'Cookies'],
   ['changes', 'Changes'],
@@ -60,19 +60,19 @@ const errText = (e: unknown) => (e instanceof Error ? e.message : String(e));
 function describe(e: HistoryEvent): { text: string; err?: boolean } {
   switch (e.type) {
     case 'launched': {
-      const where = e.exitIp ? ` · ${e.exitIp}${e.country ? ` (${e.country})` : ''}` : '';
-      return { text: `Launched${e.headless ? ' headless' : ''}${where}` };
+      const where = e.exitIp ? `, ${e.exitIp}${e.country ? ` (${e.country})` : ''}` : '';
+      return { text: `Started${e.headless ? ' hidden' : ''}${where}` };
     }
     case 'closed':
       return e.status === 'success'
-        ? { text: `Closed after ${span(e.durationMs)}${e.closedByUser ? '' : ` · ${e.reason || 'ended'}`}` }
+        ? { text: `Closed after ${span(e.durationMs)}${e.closedByUser ? '' : `: ${e.reason || 'ended'}`}` }
         : { text: `Stopped after ${span(e.durationMs)}: ${e.reason || 'error'}`, err: true };
     case 'launch_failed':
-      return { text: `Launch failed: ${e.reason || 'unknown'}`, err: true };
+      return { text: `Didn’t start: ${firstLine(e.reason || 'unknown')}`, err: true };
     case 'cookies_imported':
       return { text: `Imported ${e.count} of ${plural(e.total ?? 0, 'cookie')}` };
     case 'snapshot_restored':
-      return { text: `Restored a snapshot · ${plural(e.count ?? 0, 'cookie')}, ${e.applied === 'now' ? 'applied live' : 'for next launch'}` };
+      return { text: `Restored a snapshot with ${plural(e.count ?? 0, 'cookie')}, ${e.applied === 'now' ? 'applied live' : 'for the next start'}` };
     case 'created':
       return { text: e.via ? `Created from ${e.via === 'template' ? 'a template' : 'an import'}` : 'Created' };
     case 'cloned':
@@ -135,7 +135,7 @@ export const HistoryTab: React.FC<{ session: SessionRecord }> = ({ session }) =>
     const ok = await confirm({
       title: 'Restore snapshot?',
       body: `Replace the current cookies with this snapshot? ${plural(s.count, 'cookie')} from ${stamp(s.at)}, ${
-        live ? 'applies now.' : 'loaded at the next launch.'
+        live ? 'applies now.' : 'loaded at the next start.'
       }`,
       confirmLabel: 'Restore',
     });
@@ -143,7 +143,7 @@ export const HistoryTab: React.FC<{ session: SessionRecord }> = ({ session }) =>
     setBusy(s.file);
     try {
       const r = await historyApi.restore(id, s.file);
-      toast('success', `Restored ${plural(r.count, 'cookie')}${r.applied === 'now' ? '' : ' for the next launch'}`);
+      toast('success', `Restored ${plural(r.count, 'cookie')}${r.applied === 'now' ? '' : ' for the next start'}`);
       load();
     } catch (e) {
       toast('error', `Restore failed: ${errText(e)}`);
@@ -176,7 +176,7 @@ export const HistoryTab: React.FC<{ session: SessionRecord }> = ({ session }) =>
     <>
       <div className="hist-tiles">
         <div className="hist-tile">
-          <span className="k">Launches</span>
+          <span className="k">Starts</span>
           <span className="v">{stats.launchCount}</span>
         </div>
         <div className="hist-tile">
@@ -215,11 +215,11 @@ export const HistoryTab: React.FC<{ session: SessionRecord }> = ({ session }) =>
             <Empty
               icon={<History size={22} />}
               text="No history yet"
-              hint="Launches, scripts, cookie imports and edits show up here."
+              hint="Starts, scripts, cookie imports and edits show up here."
               action={
                 !live && (
-                  <button className="btn" onClick={() => launch([id])}>
-                    <Play size={12} /> Launch
+                  <button className="btn start" onClick={() => launch([id])}>
+                    <Play size={12} /> Start
                   </button>
                 )
               }
@@ -281,7 +281,7 @@ export const HistoryTab: React.FC<{ session: SessionRecord }> = ({ session }) =>
                 <div className="when">
                   <time dateTime={s.at}>{stamp(s.at)}</time>
                   <span className="hint">
-                    {plural(s.count, 'cookie')} · {size(s.bytes)} · {ago(s.at)}
+                    {plural(s.count, 'cookie')}, {size(s.bytes)}, {ago(s.at)}
                   </span>
                 </div>
                 <button

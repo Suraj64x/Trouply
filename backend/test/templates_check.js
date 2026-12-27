@@ -113,7 +113,7 @@ async function main() {
   check("a trashed name stays taken (count defaults to 1)", c3.json?.created?.[0]?.id === `${PREFIX}004-${today}`, c3.text.slice(0, 200));
 
   check("create count=0 → 400", (await post(`/api/templates/${aId}/create`, { count: 0 })).code === 400);
-  check("create count=101 → 400", (await post(`/api/templates/${aId}/create`, { count: 101 })).code === 400);
+  check("create count=5001 → 400", (await post(`/api/templates/${aId}/create`, { count: 5001 })).code === 400);
   check("create on unknown template → 404", (await post("/api/templates/nope/create", {})).code === 404);
 
   // --- a fixed pattern (no {n}) creates once, then reports the clash

@@ -3,6 +3,8 @@ const fs = require("fs");
 const { spawn } = require("child_process");
 const EventEmitter = require("events");
 const { startTunnel, fetchVia } = require("./tunnel");
+const { chromiumFingerprint, deviceOf } = require("./device");
+const { isTracker } = require("./trackers");
 const { appDataDir } = require("./fsutil");
 
 // Point to root directory (two levels up from backend/src)
@@ -65,38 +67,20 @@ function buildPinConfig(record) {
   return Object.keys(pin).length ? pin : null;
 }
 
-/**
- * The parts of a bound fingerprint a Chromium browser can wear coherently, or null. Only a
- * Chrome-on-Windows dump qualifies (this host is Windows); the browser brand and version always
- * stay the real binary's, so the UA string and brands never come from here. See ENGINE.md §7.
- */
-function chromiumFingerprint(record) {
-  const fp = record.fingerprint;
-  const ua = String(fp?.userAgent || "");
-  if (!/Chrome\//.test(ua) || /Firefox\//.test(ua) || !/Windows/.test(ua)) return null;
-  const uad = fp.userAgentData && fp.userAgentData.platform === "Windows" ? fp.userAgentData : null;
-  const gpu = fp.webgl?.renderer || "";
+/** ABS's own keys: one fixed device per profile. The worker adds the exit's timezone and language. */
+function absDevice(record) {
+  const seed = record.seed || deriveSeed(record.id);
+  const { hardwareConcurrency, deviceMemory, webgl } = deviceOf(record, seed);
   return {
-    platform: fp.platform || "Win32",
-    uad: uad && {
-      platform: "Windows",
-      platformVersion: uad.platformVersion,
-      architecture: uad.architecture,
-      bitness: uad.bitness,
-      model: uad.model || "",
-      mobile: Boolean(uad.mobile),
-      wow64: Boolean(uad.wow64),
-    },
-    hardwareConcurrency: Number(fp.hardwareConcurrency) || undefined,
-    // The values a real Chrome can report.
-    deviceMemory: [0.25, 0.5, 1, 2, 4, 8, 16, 32].includes(Number(fp.deviceMemory)) ? Number(fp.deviceMemory) : undefined,
-    screen: fp.screen,
-    dpr: fp.viewport?.deviceScaleFactor,
-    languages: fp.languages,
-    // A software renderer (SwiftShader, llvmpipe, Basic Render) is a bot tell: never claim one.
-    webgl: fp.webgl?.vendor && gpu && !/swiftshader|llvmpipe|basic render|software/i.test(gpu) ? fp.webgl : undefined,
+    seed,
+    revision: 3, // how it draws from the seed: a newer one would change every profile's canvas
+    hardware_concurrency: hardwareConcurrency,
+    device_memory: deviceMemory,
+    gpu_renderer: webgl?.renderer,
   };
 }
+
+const position = (record) => `--geolocation=${record.geolocation === "spoof" ? "spoof" : "block"}`;
 
 /**
  * The engines a profile can run on, by browsers.js `kind`. Each worker speaks the protocol in
@@ -106,12 +90,14 @@ const ENGINES = {
   stealth: {
     script: "browser_worker.py",
     label: "invisible_playwright worker",
+    lateGeo: true, // takes the exit's geo on stdin, so it loads while exitGeo is still asking
+    spare: true, // one is kept loaded and waiting (keepSpare)
     args: (record, browser, geo, opts = {}) => {
       const pin = buildPinConfig(record);
       const icon = opts.slot && !opts.headless ? threadIcon(opts.slot) : null;
       return [
         ...(pin ? [`--pin=${JSON.stringify(pin)}`] : []),
-        ...(geo ? [`--geo=${JSON.stringify(geo)}`] : []),
+        ...(geo ? ["--geo=stdin"] : []),
         ...(icon ? [`--icon=${icon}`] : []),
       ];
     },
@@ -125,6 +111,9 @@ const ENGINES = {
     // - "off": nothing outside the proxy at all, and no candidates (iphey's test never finishes).
     prefs: (record) => ({
       "invisible_firefox.usage_ping.enabled": false,
+      // Firefox's news page is loaded when a new tab opens, not hidden at every start: that cost
+      // ~4 s of CPU and its pictures came through the proxy. No website can tell (2026-12-26).
+      "browser.newtab.preload": false,
       ...(record.proxy?.host &&
         (record.webrtc === "off"
           ? { "media.peerconnection.ice.proxy_only_if_behind_proxy": true }
@@ -137,20 +126,30 @@ const ENGINES = {
   chromium: {
     script: "chromium_worker.py",
     label: "Chromium worker",
+    args: (record, browser, geo) => [
+      `--browser-path=${browser.path}`,
+      position(record),
+      `--fingerprint=${JSON.stringify(deviceOf(record, record.seed || deriveSeed(record.id)))}`,
+      // The panel's own Chromium is Google's build of Chrome, but only says "Chromium".
+      ...(browser.download ? ["--chrome-brand"] : []),
+      // A hidden Chrome says "HeadlessChrome" in places DevTools can't reach; another make's own name must stay.
+      ...(browser.custom || browser.engineFolder || !browser.version ? [] : [`--chrome-major=${browser.version.split(".")[0]}`]),
+      ...(geo ? [`--geo=${JSON.stringify(geo)}`] : []),
+    ],
+  },
+  abs: {
+    script: "chromium_worker.py",
+    label: "ABS worker",
     args: (record, browser, geo) => {
-      const fp = chromiumFingerprint(record);
+      const { screen, dpr } = chromiumFingerprint(record) || {};
       return [
         `--browser-path=${browser.path}`,
-        `--geolocation=${record.geolocation === "spoof" ? "spoof" : "block"}`,
-        ...(fp ? [`--fingerprint=${JSON.stringify(fp)}`] : []),
+        position(record),
+        `--abs=${JSON.stringify(absDevice(record))}`,
+        ...(screen ? [`--fingerprint=${JSON.stringify({ screen, dpr })}`] : []),
         ...(geo ? [`--geo=${JSON.stringify(geo)}`] : []),
       ];
     },
-  },
-  "firefox-manual": {
-    script: "firefox_manual.py",
-    label: "Firefox",
-    args: (record, browser) => [`--browser-path=${browser.path}`, `--geolocation=${record.geolocation === "spoof" ? "spoof" : "block"}`],
   },
 };
 
@@ -196,27 +195,38 @@ function threadIcon(n) {
  * lookup per launch, handed to the worker so the browser's timezone and language match what
  * detectors see. ipinfo.io matched Fingerprint Pro on every exit tested (2026-09-27) where
  * Stealth Firefox's bundled database and ip-api.com did not (Virginia exits placed in
- * America/Chicago: "VPN, timezone mismatch"); ip-api.com is the fallback. Null when neither
- * answers: the worker then finds the geo itself, as before.
+ * America/Chicago: "VPN, timezone mismatch"); ip-api.com is the fallback, asked as soon as
+ * ipinfo.io fails or takes over 1.5 s (waiting out its 5 s first made slow proxies take 10).
+ * Null when neither answers: the worker then finds the geo itself, as before.
+ *
+ * Without a proxy it asks directly, for Stealth Firefox: the engine's own way waits for GitHub
+ * three times per launch (2 s, or up to 30 s when GitHub is slow).
  */
 async function exitGeo(proxy) {
-  const up = { ...proxy, scheme: proxy.scheme || "http", port: Number(proxy.port) };
+  const up = proxy?.host && { ...proxy, scheme: proxy.scheme || "http", port: Number(proxy.port) };
   const ask = async (url, pick) => {
     try {
-      const g = pick(JSON.parse((await fetchVia(up, url, { timeoutMs: 5000 })).body));
+      const g = pick(up ? JSON.parse((await fetchVia(up, url, { timeoutMs: 5000 })).body) : await (await fetch(url, { signal: AbortSignal.timeout(5000) })).json());
       return g && g.ip && IANA.test(g.timezone || "") ? g : null;
     } catch {
       return null;
     }
   };
   const loc = (s) => String(s || "").split(",").map(Number);
-  return (
-    (await ask("https://ipinfo.io/json", (j) => ({ ip: j.ip, country: j.country, timezone: j.timezone, lat: loc(j.loc)[0], lon: loc(j.loc)[1] }))) ||
-    (await ask("http://ip-api.com/json?fields=status,query,countryCode,timezone,lat,lon", (j) =>
-      j.status === "success" ? { ip: j.query, country: j.countryCode, timezone: j.timezone, lat: j.lat, lon: j.lon } : null
-    ))
+  const first = ask("https://ipinfo.io/json", (j) => ({ ip: j.ip, country: j.country, timezone: j.timezone, lat: loc(j.loc)[0], lon: loc(j.loc)[1] }));
+  const second = Promise.race([first, new Promise((r) => setTimeout(r, 1500))]).then(
+    (g) =>
+      g ||
+      ask("http://ip-api.com/json?fields=status,query,countryCode,timezone,lat,lon", (j) =>
+        j.status === "success" ? { ip: j.query, country: j.countryCode, timezone: j.timezone, lat: j.lat, lon: j.lon } : null
+      )
   );
+  return (await first) || second;
 }
+
+// This machine's own exit, shared by the launches of the same minute.
+let own = { at: 0, geo: null };
+const ownGeo = () => (Date.now() - own.at < 60_000 ? own : (own = { at: Date.now(), geo: exitGeo(null) })).geo;
 
 /** The engine and browser entry for a record; rejects when its browser has gone. */
 async function engineFor(record) {
@@ -225,7 +235,8 @@ async function engineFor(record) {
   if (id === browsers.DEFAULT_BROWSER) return { engine: ENGINES.stealth, browser: null };
   const browser = await browsers.find(id);
   if (!browser || !browser.installed || !ENGINES[browser.kind]) {
-    throw new Error(`${browser?.name || browsers.nameOf(id)} is not installed any more — pick another browser for this profile`);
+    if (browser?.download) throw new Error(`${browser.name} is not downloaded — get it in Settings → Browsers, or pick another browser for this profile`);
+    throw new Error(`${browser?.name || browsers.nameOf(id)} is not available any more — pick another browser for this profile`);
   }
   return { engine: ENGINES[browser.kind], browser };
 }
@@ -240,15 +251,42 @@ async function launchWorker(record, opts = {}) {
   // never a direct connection, and Stealth Firefox 151 (engine firefox-29) can't take its
   // HTTP-auth path, which accepted the proxy but sent pages out on this machine's own IP.
   const tunnel = record.proxy?.host
-    ? await startTunnel({ ...record.proxy, scheme: record.proxy.scheme || "http", port: Number(record.proxy.port) })
+    ? await startTunnel({ ...record.proxy, scheme: record.proxy.scheme || "http", port: Number(record.proxy.port) }, { block: opts.blockTrackers ? isTracker : null })
     : null;
   try {
-    const geo = tunnel ? await exitGeo(record.proxy) : null;
-    return await spawnWorker(record, opts, engine, browser, tunnel, geo);
+    const geo = tunnel ? exitGeo(record.proxy) : engine.lateGeo ? ownGeo() : null;
+    return await spawnWorker(record, opts, engine, browser, tunnel, engine.lateGeo ? geo : await geo);
   } catch (err) {
     await tunnel?.close();
     throw err;
+  } finally {
+    if (engine.spare) keepSpare(); // for the next launch; loading it during this one slowed both
   }
+}
+
+// -E -s: ignore PYTHON* variables and the user site-packages, so only the runtime's
+// own packages (the pinned engine) are importable.
+const spawnPython = (exe, args, env) =>
+  spawn(exe, ["-E", "-s", ...args], { cwd: ROOT, stdio: ["pipe", "pipe", "pipe"], windowsHide: false, env });
+
+/**
+ * Keeps one Stealth Firefox worker loaded and waiting for its arguments (its first stdin line):
+ * Python needs 1-4 s to load the engine, which sat in front of every launch. It never keeps this
+ * process alive, and ends with it (stdin closes).
+ */
+let spare = null;
+const pipes = (proc) => [proc, proc.stdin, proc.stdout, proc.stderr];
+function keepSpare() {
+  const python = findPythonExe();
+  if (spare || !python) return;
+  const proc = spawnPython(python, [path.join(__dirname, ENGINES.stealth.script), "--spare"], workerEnv());
+  spare = proc;
+  const gone = () => {
+    if (spare === proc) spare = null;
+  };
+  proc.once("exit", gone).once("error", gone);
+  proc.stdin.on("error", () => {});
+  for (const p of pipes(proc)) p.unref();
 }
 
 function spawnWorker(record, opts, engine, browser, tunnel, geo) {
@@ -300,14 +338,14 @@ function spawnWorker(record, opts, engine, browser, tunnel, geo) {
       args.push(`--cookies-import=${cookiesImport}`);
     }
 
-    // -E -s: ignore PYTHON* variables and the user site-packages, so only the runtime's
-    // own packages (the pinned engine) are importable.
-    const proc = spawn(pythonExe, ["-E", "-s", ...args], {
-      cwd: ROOT,
-      stdio: ["pipe", "pipe", "pipe"],
-      windowsHide: false,
-      env,
-    });
+    let proc = engine.spare ? spare : null;
+    if (proc) {
+      spare = null;
+      for (const p of pipes(proc)) p.ref();
+      proc.stdin.write(JSON.stringify({ argv: args.slice(1), proxy: env.SMP_PROXY }) + "\n");
+    } else {
+      proc = spawnPython(pythonExe, args, env);
+    }
     // A write to a worker that just died raises EPIPE on the stream; never let that escape.
     proc.stdin.on("error", () => {});
 
@@ -485,17 +523,20 @@ function spawnWorker(record, opts, engine, browser, tunnel, geo) {
       handle.emit("disconnected", code === 0 ? "browser closed" : `exit code ${code}`);
     });
 
-    // Timeout safety: 30s to initialize
-    const safetyTimer = setTimeout(() => {
-      if (!settled) {
-        settled = true;
-        try {
-          proc.kill();
-        } catch {}
-        reject(new Error(`Timeout waiting for ${engine.label} to be ready`));
-      }
-    }, 30000);
-    safetyTimer.unref?.();
+    const giveUp = (why) => {
+      if (settled) return;
+      settled = true;
+      try {
+        proc.kill();
+      } catch {}
+      reject(new Error(why));
+    };
+    Promise.resolve(geo).then((g) => {
+      if (opts.cancelled?.()) return giveUp("stopped before it opened");
+      if (geo && engine.lateGeo) sendCmd(g || {}); // {}: nobody answered, the engine finds it itself
+      // Several starting at once on a busy PC take over 30 s each; Stop ends a launch any time.
+      setTimeout(() => giveUp(`Timeout waiting for ${engine.label} to be ready`), 90_000).unref?.();
+    });
   });
 }
 
@@ -503,8 +544,8 @@ module.exports = {
   findPythonExe,
   workerEnv,
   deriveSeed,
+  keepSpare,
   launchWorker,
-  chromiumFingerprint,
   exitGeo,
   ENGINES,
 };

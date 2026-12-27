@@ -166,6 +166,13 @@ async function main() {
   check("DELETE ?force=1 says the profile keeps its copy", forced.code === 200 && forced.json?.keptBy === PROFILES[1] && /keeps its copy/.test(forced.json?.note), forced.json);
   check("the profile still has the proxy", manager.getSession(PROFILES[1]).proxy.port === 3);
   check("DELETE 404s an unknown id", (await del("/api/proxies/00000000")).code === 404);
+  const others = (await get("/api/proxies")).json.filter((p) => !KEYS.includes(`${p.host}:${p.port}`)).length;
+  const many = await post("/api/proxies/delete", { ids: [p1, p6, "00000000"] });
+  lib = (await get("/api/proxies")).json;
+  check("POST /delete takes several at once, a bound one too", many.json?.deleted === 2 && !lib.some((p) => [p1, p6].includes(p.id)), many.text);
+  check("and leaves every other proxy", lib.filter((p) => !KEYS.includes(`${p.host}:${p.port}`)).length === others);
+  check("its profile keeps the copy", manager.getSession(PROFILES[0]).proxy.port === 6);
+  check("POST /delete without ids is refused, never read as all", (await post("/api/proxies/delete")).code === 400 && (await post("/api/proxies/delete", { ids: [] })).code === 400);
 
   // --- the old probe still answers
   const t = await post("/api/proxies/test", { url: "http://127.0.0.1:1" });

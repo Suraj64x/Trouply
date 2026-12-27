@@ -5,14 +5,14 @@
 .aut-wrap { flex-wrap: wrap; }
 /* Controls in a form row keep their own width instead of stretching. */
 .aut-row > .seg, .aut-row > .stepper { align-self: flex-start; }
-.aut-sites { min-height: 120px; font-size: 12px; white-space: pre; }
+.aut-sites { min-height: 120px; font-size: 13px; white-space: pre; }
 .aut-dwell .input.num, .aut-wrap .input.num { width: 76px; font-variant-numeric: tabular-nums; }
 .aut-kind { width: auto; min-width: 150px; }
-.aut-time { width: 110px; }
+.aut-time { width: 124px; }
 .aut-datetime { width: 220px; }
 .aut-foot { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.aut-note { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--txt-3); }
+.aut-note { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--txt-3); }
 .aut-loading { display: flex; align-items: center; gap: 8px; padding: 24px 0; }
 .aut-ellipsis { max-width: 52ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
@@ -33,8 +33,8 @@
 .aut-run-toggle[aria-expanded='true'] .aut-chev { transform: rotate(90deg); }
 .aut-counts { display: inline-flex; gap: 4px; font-variant-numeric: tabular-nums; }
 .aut-when, .aut-run .mono { font-variant-numeric: tabular-nums; min-width: 44px; text-align: right; }
-.aut-run-actions { display: inline-flex; gap: 6px; min-width: 0; }
-.aut-run-actions:empty { display: none; }
+/* As wide as its longest button, so the times line up from row to row. */
+.aut-run-actions { display: inline-flex; justify-content: flex-end; min-width: 116px; }
 
 /* The Library's lock mark sits where the mode label does. */
 .script-item .mode svg { display: block; }

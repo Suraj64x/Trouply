@@ -9,15 +9,15 @@ import argparse
 import asyncio
 import json
 import os
+import shutil
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Any, Dict, Optional
 
 # First: it re-wraps the standard streams as UTF-8 before anything else can print.
 from worker_common import WinCtl, emit, log_err, taskbar_identity
-
-from invisible_playwright.async_api import InvisiblePlaywright
 
 
 def lookup_country(ip: Optional[str]) -> Optional[str]:
@@ -70,6 +70,48 @@ def bind_in_background() -> None:
         log_err(f"process binding stays inline: {e}")
 
 
+def follow_forwards() -> None:
+    """goto ends on the page the tab lands on. The engine holds out for the very document it asked
+    for, but a page may forward itself before it has loaded (a login or language redirect in
+    script, reddit.com): that one never finishes, and goto failed after its full timeout with the
+    page open in front of it (measured 2026-12-26). Same as the engine's own goto otherwise."""
+    try:
+        from invisible_playwright._juggler.lifecycle import Lifecycle, NavigationError
+        from invisible_playwright._juggler.server import FrameDispatcher
+
+        apply = Lifecycle._apply
+
+        def fresh(self, method, p):
+            if method == "Page.navigationCommitted":  # what the replaced document still sent does not count
+                self._frame(p["frameId"]).states = set()
+            return apply(self, method, p)
+
+        def goto(self, url, *, frame_id=None, until="load", timeout=30.0, referer=None):
+            fid, end = frame_id or self.main_frame, time.monotonic() + timeout
+            left = self.frames[fid].navigation  # what the tab shows until the new one starts
+            params = {"frameId": fid, "url": url, **({"referer": referer} if referer else {})}
+            nav = (self.c.send("Page.navigate", params, session=self.session, timeout=timeout) or {}).get("navigationId")
+            if nav is None:  # the same document (an anchor): nothing to wait for
+                return {"navigationId": None, "url": url}
+
+            def reached():
+                frame = self.frames[fid]
+                if nav in frame.aborted:
+                    raise NavigationError(frame.aborted[nav])
+                return frame.navigation != left and "commit" in frame.states and self._reached(frame, until)
+
+            with self._cv:
+                while not self._cv.wait_for(reached, 0.05):  # short: "networkidle" is a silence, not an event
+                    if time.monotonic() > end:
+                        raise TimeoutError(f"{until} not reached in {timeout:.0f}s")
+            return {"navigationId": nav, "url": self.frames[fid].url}
+
+        Lifecycle._apply, Lifecycle.goto = fresh, goto
+        FrameDispatcher.METHODS["waitForLoadState"] = "op_wait_for_load_state"  # written, just not offered
+    except Exception as e:
+        log_err(f"goto stays with the first document: {e}")
+
+
 class BrowserWorker:
     def __init__(self, args: argparse.Namespace):
         self.session_id = args.id
@@ -82,16 +124,13 @@ class BrowserWorker:
         self.icon = args.icon  # this thread's numbered taskbar icon (.ico), drawn by the panel
         # {ip, country, timezone, lat, lon} of the exit, from the panel; None = the engine finds it.
         self.known_geo: Optional[Dict[str, Any]] = None
-        if args.geo:
-            try:
-                g = json.loads(args.geo)
-                if g and g.get("ip") and g.get("timezone"):
-                    self.known_geo = g
-            except Exception as e:
-                log_err(f"Failed to parse geo: {e}")
+        self.geo_on_stdin = args.geo == "stdin"
+        if args.geo and not self.geo_on_stdin:
+            self.set_geo(args.geo)
         self.cookies_file = Path(args.cookies_file).resolve() if args.cookies_file else None
         self.init_scripts_file = Path(args.init_scripts).resolve() if args.init_scripts else None
         self.cookies_import_file = Path(args.cookies_import).resolve() if args.cookies_import else None
+        self.saved_cookies = None
         self.last_page = None
         # Stable ids so an automation run can pin the tab it drives.
         self.pages_by_id: Dict[int, Any] = {}
@@ -151,6 +190,31 @@ class BrowserWorker:
         self.input_queue: asyncio.Queue[str] = asyncio.Queue()
         self.running = True
 
+    def set_geo(self, text: str):
+        try:
+            g = json.loads(text)
+            if g and g.get("ip") and g.get("timezone"):
+                self.known_geo = g
+        except Exception as e:
+            log_err(f"Failed to parse geo: {e}")
+
+    def park_session(self):
+        """Hidden runs start without the profile's saved Firefox session. With one, Firefox decides
+        no window is visible and opens a second one on its news page: +300 MB and ~4 s of CPU per
+        hidden browser (measured 2026-12-26). The session a visible window left (its closed tabs)
+        waits next to it and is back at the next visible start."""
+        for name in ("sessionstore.jsonlz4", "sessionstore-backups"):
+            live, parked = self.profile_dir / name, self.profile_dir / f"{name}.visible"
+            try:
+                if parked.exists():  # so `live` is a hidden run's: nobody needs it
+                    shutil.rmtree(live) if live.is_dir() else live.unlink(missing_ok=True)
+                    if not self.headless:
+                        parked.replace(live)
+                elif self.headless and live.exists():
+                    live.replace(parked)
+            except OSError as e:
+                log_err(f"{name} stays as it is: {e}")
+
     def read_stdin_thread(self, loop: asyncio.AbstractEventLoop):
         """Thread reading commands from stdin."""
         while self.running:
@@ -173,10 +237,12 @@ class BrowserWorker:
             return 0
         try:
             cookies = await self.ctx.cookies()
-            if self.cookies_file:
+            # This runs every 6 s for as long as the browser is open: write only what changed.
+            if self.cookies_file and (cookies != self.saved_cookies or not self.cookies_file.exists()):
                 self.cookies_file.parent.mkdir(parents=True, exist_ok=True)
                 with open(self.cookies_file, "w", encoding="utf-8") as f:
                     json.dump(cookies, f, indent=2)
+                self.saved_cookies = cookies
             emit("cookies", count=len(cookies))
             return len(cookies)
         except Exception:
@@ -321,14 +387,14 @@ class BrowserWorker:
         page = self.page_for(cmd)
         if op == "eval":
             try:
-                return await page.evaluate(cmd["code"], cmd.get("arg"))
+                return await self.evaluate(page, cmd["code"], cmd.get("arg"))
             except Exception as e:
                 # A navigation replaced the document mid-call. Once the new page has a DOM,
                 # run again rather than surfacing an engine-internal error.
                 if "execution context" not in str(e).lower():
                     raise
-                await page.wait_for_load_state("domcontentloaded", timeout=timeout)
-                return await page.evaluate(cmd["code"], cmd.get("arg"))
+                await self.settle(page, timeout)
+                return await self.evaluate(page, cmd["code"], cmd.get("arg"))
         if op == "goto":
             await page.goto(cmd["url"], wait_until=cmd.get("waitUntil") or "domcontentloaded", timeout=timeout)
             return page.url
@@ -519,26 +585,16 @@ class BrowserWorker:
                 await self.shutdown()
                 return
 
-    async def run(self):
-        loop = asyncio.get_running_loop()
-        def exception_handler(l, context):
-            exc = context.get("exception")
-            if exc and "TargetClosedError" in str(type(exc)):
-                return
-            l.default_exception_handler(context)
-        loop.set_exception_handler(exception_handler)
-
-        threading.Thread(target=self.read_stdin_thread, args=(loop,), daemon=True).start()
-
-        self.profile_dir.mkdir(parents=True, exist_ok=True)
-
-        py_ver = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
-        emit("starting", id=self.session_id, profileDir=str(self.profile_dir), python=py_ver)
+    async def make_engine(self):
+        """The browser, not started yet: `async with` starts it and gives its context."""
+        from invisible_playwright.async_api import InvisiblePlaywright
 
         launch_kwargs: Dict[str, Any] = {
             "profile_dir": self.profile_dir,
             "headless": self.headless,
             "humanize": True,
+            # The engine's default draws a second arrow with a green glow over the window.
+            "show_cursor": False,
         }
 
         if self.seed is not None:
@@ -557,14 +613,49 @@ class BrowserWorker:
             if locale and "locale" not in launch_kwargs:
                 launch_kwargs["locale"] = locale
         bind_in_background()
+        follow_forwards()
         if self.prefs:
             launch_kwargs["extra_prefs"] = self.prefs
+        return InvisiblePlaywright(**launch_kwargs)
+
+    async def evaluate(self, page, code: str, arg: Any):
+        return await page.evaluate(code, arg)
+
+    async def settle(self, page, timeout: float):
+        """Until the document that replaced the last one has a DOM."""
+        # Asked of the engine itself: page.wait_for_load_state still answers for the old page.
+        await page.main_frame._impl_obj._channel.send(
+            "waitForLoadState", None, {"state": "domcontentloaded", "timeout": timeout})
+
+    async def run(self):
+        loop = asyncio.get_running_loop()
+        def exception_handler(l, context):
+            exc = context.get("exception")
+            if exc and "TargetClosedError" in str(type(exc)):
+                return
+            l.default_exception_handler(context)
+        loop.set_exception_handler(exception_handler)
+
+        threading.Thread(target=self.read_stdin_thread, args=(loop,), daemon=True).start()
+
+        self.profile_dir.mkdir(parents=True, exist_ok=True)
+        self.park_session()
+
+        py_ver = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
+        emit("starting", id=self.session_id, profileDir=str(self.profile_dir), python=py_ver)
+
+        if self.geo_on_stdin:
+            # The panel asks the proxy's exit while this process loads; its answer is the first line.
+            line = await self.input_queue.get()
+            if line == "__EOF__":
+                return
+            self.set_geo(line)
 
         try:
             if not self.headless:
                 # Its own taskbar button, not one shared by every profile of this browser (worker_common).
                 taskbar_identity(self.session_id, lambda: self.running, icon=self.icon)
-            self.engine = InvisiblePlaywright(**launch_kwargs)
+            self.engine = await self.make_engine()
             async with self.engine as ctx:
                 self.ctx = ctx
 
@@ -607,7 +698,7 @@ class BrowserWorker:
                 )
 
                 # Start pages load after "ready": the parent kills a worker that is not
-                # ready within 30 s, and several slow pages through a proxy can exceed that.
+                # ready within 90 s, and several slow pages through a proxy can exceed that.
                 if self.initial_urls:
                     self.start_task = asyncio.create_task(self.open_start_urls(ctx))
 
@@ -629,7 +720,7 @@ class BrowserWorker:
             raise
 
 
-def main():
+def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="InvisiblePlaywright Browser Worker")
     parser.add_argument("--id", required=True, help="Session ID")
     parser.add_argument("--profile-dir", required=True, help="Path to profile user data dir")
@@ -641,15 +732,31 @@ def main():
     parser.add_argument("--prefs", default=None, help="JSON object of extra Firefox prefs")
     parser.add_argument("--timezone", default="", help="IANA timezone or auto")
     parser.add_argument("--locale", default="auto", help="Locale tag or auto")
-    parser.add_argument("--geo", default=None, help="JSON {ip, country, timezone, lat, lon} of the proxy exit")
+    parser.add_argument("--geo", default=None, help='JSON {ip, country, timezone, lat, lon} of the proxy exit, or "stdin": the first line there')
     parser.add_argument("--icon", default=None, help="Taskbar icon (.ico) for this thread's windows")
     parser.add_argument("--cookies-file", default=None, help="Path to write cookies JSON file")
     parser.add_argument("--init-scripts", default=None, help="JSON list of scripts injected on every page")
     parser.add_argument("--cookies-import", default=None, help="JSON cookies added once at launch")
+    return parser
 
-    args = parser.parse_args()
-    worker = BrowserWorker(args)
 
+def main():
+    import invisible_playwright.async_api  # noqa: F401 - 1-4 s: loaded now, so a waiting --spare has it
+
+    argv = sys.argv[1:]
+    if argv == ["--spare"]:
+        # Everything is loaded; the panel sends this worker its job when a profile starts (keepSpare).
+        line = sys.stdin.readline()
+        if not line:  # the panel is gone
+            os._exit(0)
+        job = json.loads(line)
+        argv = job["argv"]
+        if job.get("proxy"):
+            os.environ["SMP_PROXY"] = job["proxy"]
+    serve(BrowserWorker(build_parser().parse_args(argv)))
+
+
+def serve(worker: BrowserWorker):
     try:
         asyncio.run(worker.run())
         os._exit(0)

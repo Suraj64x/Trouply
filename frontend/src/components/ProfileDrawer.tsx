@@ -1,9 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronRight, CircleAlert, Copy, Download, Loader2, Play, Square, Trash2, Upload, X } from 'lucide-react';
 import type { FingerprintResource, ProxyResource, SessionRecord } from '../types';
-import { SWATCHES } from '../types';
+import { PAINT } from '../faces';
 import { api, downloadJson } from '../api';
-import { Avatar, CopyButton, Menu, Picker, StatusBadge, TagInput, ago, pickTextFile, useDialog, useUI, type PickerOption } from '../ui';
+import { Avatar, CopyButton, Menu, Picker, StatusBadge, TagInput, ago, firstLine, pickTextFile, useDialog, useUI, type PickerOption } from '../ui';
 import { fptMeta, fptShort } from './FingerprintPanel';
 import { Specs } from './Modals';
 import { listSlot, renderSlot } from '../contributions';
@@ -126,7 +126,7 @@ export const ProfileDrawer: React.FC<{
     () => proxies.filter((p) => !p.isAssigned || p.key === currentProxy),
     [proxies, currentProxy]
   );
-  // Only fingerprint dumps the chosen engine can wear (a Chrome dump on a Firefox engine is a tell).
+  // Only fingerprint dumps the chosen engine can wear (a Firefox dump on a Chromium is a tell).
   const { data: engines } = useBrowsers();
   const engine = engines?.browsers.find((b) => b.id === browser);
   // Only Stealth Firefox can show the proxy's IP over WebRTC; the others are always proxy-only.
@@ -190,7 +190,7 @@ export const ProfileDrawer: React.FC<{
     if (!text) return false;
     try {
       const r = await api.importCookies(s.id, text);
-      if (r.applied !== 'now') toast('success', `${r.count} cookies will load on next launch`);
+      if (r.applied !== 'now') toast('success', `${r.count} cookies will load at the next start`);
       else if (r.count === r.total) toast('success', `Imported ${r.count} cookies`);
       else toast('error', `Browser kept ${r.count} of ${r.total} cookies`);
       onSaved();
@@ -217,7 +217,7 @@ export const ProfileDrawer: React.FC<{
   return (
     <aside ref={ref} className="drawer" role="dialog" aria-modal="true" aria-label={`Profile ${s.id}`}>
       <div className="drawer-head">
-        <Avatar s={{ id: s.id, color }} />
+        <Avatar s={{ id: s.id, color, status: s.status }} size={38} />
         <h2 title={s.id}>{s.id}</h2>
         <StatusBadge s={s} />
         <span className="grow" />
@@ -250,8 +250,8 @@ export const ProfileDrawer: React.FC<{
               <Square size={11} /> Stop
             </button>
           ) : (
-            <button className="btn primary" onClick={onLaunch} disabled={launching || s.status === 'queued'}>
-              {launching ? <Loader2 size={13} className="spin" /> : <Play size={12} />} Launch
+            <button className="btn start" onClick={onLaunch} disabled={launching || s.status === 'queued'}>
+              {launching ? <Loader2 size={13} className="spin" /> : <Play size={12} />} Start
             </button>
           )}
           <CloneMenu id={s.id} onDone={onSaved} />
@@ -263,7 +263,7 @@ export const ProfileDrawer: React.FC<{
         {s.status === 'error' && s.lastResult?.reason && (
           <div className="alert">
             <CircleAlert size={14} style={{ marginTop: 1 }} />
-            {s.lastResult.reason}
+            {firstLine(s.lastResult.reason)}
           </div>
         )}
 
@@ -319,7 +319,7 @@ export const ProfileDrawer: React.FC<{
             </span>
             <div className="swatches" role="group" aria-labelledby="d-color-label">
               <button className="swatch none" aria-pressed={!color} onClick={() => setColor('')} aria-label="No colour" />
-              {SWATCHES.map((c) => (
+              {PAINT.map((c) => (
                 <button
                   key={c}
                   className="swatch"
@@ -381,7 +381,7 @@ export const ProfileDrawer: React.FC<{
               value={fptFile}
               onChange={setFptFile}
               options={[
-                ...(!s.fingerprintFile ? [{ value: '', label: 'None' }] : []),
+                ...(!s.fingerprintFile ? [{ value: '', label: 'Made for this profile' }] : []),
                 ...(s.fingerprintFile && !fptOptions.some((f) => f.file === s.fingerprintFile)
                   ? [{ value: s.fingerprintFile, label: fptShort(s.fingerprintFile), hint: 'current, missing from pool' }]
                   : []),
@@ -389,8 +389,8 @@ export const ProfileDrawer: React.FC<{
                   const m = fptMeta(f);
                   return {
                     value: f.file,
-                    label: `${m.shortId} · ${m.country || '—'} · ${f.platform}`,
-                    hint: f.file === s.fingerprintFile ? 'current' : undefined,
+                    label: m.label,
+                    hint: f.file === s.fingerprintFile ? 'current' : m.shortId,
                     title: f.file,
                   } as PickerOption;
                 }),
@@ -435,12 +435,14 @@ export const ProfileDrawer: React.FC<{
             </span>
           </div>
           {(changed.proxy || changed.fingerprintFile) && (
-            <span className="hint">Saving rebuilds the fingerprint. Timezone follows the proxy's exit IP at launch.</span>
+            <span className="hint">Saving rebuilds the fingerprint. The timezone follows the proxy’s IP at every start.</span>
           )}
         </div>
 
         <div className="group">
-          <h3>Cookies · {s.cookieCount}</h3>
+          <h3>
+            Cookies <span className="n">{s.cookieCount}</span>
+          </h3>
           <div className="inline">
             <button className="btn" onClick={exportCookies}>
               <Download size={13} /> Export
@@ -452,7 +454,7 @@ export const ProfileDrawer: React.FC<{
           </div>
           <span className="hint">
             JSON (Playwright, EditThisCookie, Cookie-Editor) or Netscape cookies.txt.
-            {live ? ' Applied immediately.' : ' Applied on next launch.'}
+            {live ? ' Applied immediately.' : ' Applied at the next start.'}
           </span>
         </div>
 
@@ -548,7 +550,7 @@ const CloneMenu: React.FC<{ id: string; onDone: () => void }> = ({ id, onDone })
         >
           <div className="menu-head">New profile, fresh proxy &amp; fingerprint</div>
           <input className="input" autoFocus value={name} onChange={(e) => setName(e.target.value)} aria-label="Clone name" />
-          <label className="switch" style={{ margin: '4px 4px 8px', fontSize: 12 }}>
+          <label className="switch" style={{ margin: '4px 4px 8px' }}>
             <input type="checkbox" checked={withCookies} onChange={(e) => setWithCookies(e.target.checked)} />
             Copy cookies
           </label>

@@ -144,13 +144,13 @@ export const WarmupDialog: React.FC<{ ids: string[]; onClose: () => void; onStar
     >
       <p className="hint">
         {ids.length} profile{ids.length > 1 ? 's' : ''}
-        {live ? ` · ${live} already running` : ''}. Profiles that aren’t running open for the run.
+        {live ? `, ${live} already running` : ''}. Profiles that aren’t running open for the run.
       </p>
 
       <div className="row">
         <div className="inline">
           <label htmlFor="wu-sites" className="row-label grow">
-            Sites <span className="dim">· {sites.length}</span>
+            Sites <span className="n">{sites.length}</span>
           </label>
           <Menu
             trigger={(t) => (
@@ -337,7 +337,7 @@ export const WarmupSetsSection: React.FC = () => {
               <div style={{ minWidth: 0 }}>
                 <div className="row-label">{s.name}</div>
                 <div className="hint aut-ellipsis" title={s.urls.join('\n')}>
-                  {s.urls.length} site{s.urls.length === 1 ? '' : 's'} · {s.urls.map((u) => u.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '')).join(', ')}
+                  {s.urls.length} site{s.urls.length === 1 ? '' : 's'}: {s.urls.map((u) => u.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, '')).join(', ')}
                 </div>
               </div>
               <div className="inline">

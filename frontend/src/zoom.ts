@@ -1,5 +1,5 @@
 /**
- * The panel zoom (the top bar's zoom control) is CSS `zoom` on <html>. Screen coordinates —
+ * The panel zoom (the sidebar's zoom control) is CSS `zoom` on <html>. Screen coordinates —
  * getBoundingClientRect, pointer clientX/Y, innerWidth/innerHeight — come back in zoomed
  * pixels, while `position: fixed` offsets are applied before zooming. Anything positioned
  * from screen coordinates converts through these helpers, or it drifts by the zoom factor.

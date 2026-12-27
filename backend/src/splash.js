@@ -1,10 +1,10 @@
 const chalk = require("chalk");
 const { version } = require("../package.json");
 
-const mint = chalk.hex("#06b6d4"); // Cyan
-const mute = chalk.hex("#475569"); // Slate
-const ink = chalk.hex("#f8fafc"); // White
-const dim = chalk.hex("#94a3b8"); // Light slate
+const mint = chalk.hex("#ff5b4a"); // coral
+const mute = chalk.hex("#6b6e77");
+const ink = chalk.hex("#ecedef");
+const dim = chalk.hex("#b4b7be");
 
 function strip(s) {
   return String(s).replace(/\x1b\[[0-9;]*m/g, "");
@@ -40,7 +40,7 @@ function splash({ names = 0, saved = 0, open = 0, threads = 5, queued = 0 } = {}
   const right = [
     "",
     mint.bold("Trouply"),
-    ink("InvisiblePlaywright Stealth Orchestrator"),
+    ink("Browser profiles, each with its own identity"),
     mute(`v${version}`),
     "",
     mute("╭────────────────────────────────╮"),

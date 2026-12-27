@@ -1,6 +1,5 @@
 """
-Chromium worker for Trouply: drives an installed Chrome / Edge / Brave / Chromium
-over raw CDP (nodriver launches the browser and holds the websocket; no chromedriver, no
+Chromium worker for Trouply: drives a Chrome or another Chromium over raw CDP (nodriver launches the browser and holds the websocket; no chromedriver, no
 automation flags). Speaks exactly the JSON-lines protocol of browser_worker.py — see ENGINE.md.
 
 The browser runs on the profile's own --user-data-dir, so cookies and logins persist
@@ -11,14 +10,19 @@ from __future__ import annotations
 import argparse
 import asyncio
 import base64
+import itertools
 import json
 import os
+import re
+import secrets
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
 
 # First: it re-wraps the standard streams as UTF-8 before anything else can print.
-from worker_common import WinCtl, emit, kill_with_worker, log_err, read_proxy, read_stdin, taskbar_identity
+from worker_common import (WinCtl, emit, end_processes, kill_with_worker, known_geo, languages_for, log_err, process_tree, proxy_url, read_proxy,
+                           read_stdin, real_screen, resolve_geo, still_running, taskbar_identity)
 
 # stdout is the protocol. nodriver (and anything it imports) may print: send that to stderr.
 sys.stdout = sys.stderr
@@ -31,6 +35,7 @@ except ImportError:
 
 START_WAIT_S = 30
 MANUAL_CLOSE = "closed by user"
+WORKERS = ("worker", "shared_worker", "service_worker")
 
 
 def _raw(method: str, params: Dict[str, Any]):
@@ -49,80 +54,32 @@ class ChromeConfig(nodriver.Config):
         return [a for a in super().__call__() if a not in self.DROP]
 
 
-# ------------------------------------------------------------------ geo and language
+def webrtc_policy(proxied: bool) -> str:
+    """Behind a proxy WebRTC may only use the proxy: no direct UDP. Without one, the route every page
+    takes anyway and no other (a VPN stays a VPN): no answer at all is what no normal Chrome gives."""
+    return "disable_non_proxied_udp" if proxied else "default_public_interface_only"
 
 
-def proxy_url(p: Dict[str, Any], with_auth: bool = True) -> str:
-    from urllib.parse import quote
-
-    scheme = "socks5h" if p["scheme"].startswith("socks") else p["scheme"]
-    auth = f"{quote(p['username'], safe='')}:{quote(p['password'], safe='')}@" if with_auth and p["username"] else ""
-    return f"{scheme}://{auth}{p['host']}:{p['port']}"
-
-
-def resolve_geo(proxy: Dict[str, Any]) -> Dict[str, Any]:
-    """The proxy's EXIT IP geo, in one request through the proxy (what server.js testProxy does)."""
-    import requests
-
-    s = requests.Session()
-    s.trust_env = False  # only this proxy, never the machine's
-    url = proxy_url(proxy)
-    try:
-        r = s.get("http://ip-api.com/json?fields=status,message,query,countryCode,timezone,lat,lon",
-                  proxies={"http": url, "https": url}, timeout=(6, 8))
-    except requests.exceptions.ProxyError as e:
-        raise RuntimeError(f"the proxy {proxy['host']}:{proxy['port']} did not answer ({str(e)[:160]})")
-    except requests.RequestException as e:
-        raise RuntimeError(f"could not reach the geo service through the proxy ({str(e)[:160]})")
-    if r.status_code == 407:
-        raise RuntimeError("the proxy rejected the credentials")
-    try:
-        g = r.json()
-    except ValueError:
-        g = {}
-    if g.get("status") != "success" or not g.get("timezone"):
-        raise RuntimeError(f"the geo service could not place the proxy's exit IP ({g.get('message') or r.status_code})")
-    try:
-        from invisible_core._geo import _COUNTRY_LOCALE  # the engine's own country -> locale table
-    except Exception:
-        _COUNTRY_LOCALE = {}
-    cc = str(g.get("countryCode") or "").upper()
-    return {"exitIp": g.get("query"), "country": cc or None, "timezone": g["timezone"],
-            "lat": g.get("lat"), "lon": g.get("lon"), "locale": _COUNTRY_LOCALE.get(cc, "en-US")}
-
-
-def known_geo(raw: Optional[str]) -> Optional[Dict[str, Any]]:
-    """The exit geo the panel already looked up (worker_runner.js exitGeo), in resolve_geo's shape."""
-    try:
-        g = json.loads(raw) if raw else None
-        if not (g and g.get("ip") and g.get("timezone")):
-            return None
-        from invisible_core._geo import _COUNTRY_LOCALE
-        cc = str(g.get("country") or "").upper()
-        return {"exitIp": g["ip"], "country": cc or None, "timezone": g["timezone"],
-                "lat": g.get("lat"), "lon": g.get("lon"), "locale": _COUNTRY_LOCALE.get(cc, "en-US")}
-    except Exception as e:
-        log_err(f"known geo ignored: {e}")
-        return None
-
-
-def languages_for(locale: str) -> List[str]:
-    lang = locale.split("-")[0]
-    return [locale, lang] if lang == "en" else [locale, lang, "en-US", "en"]
-
-
-def write_prefs(profile_dir: Path, languages: Optional[List[str]]):
-    """Profile prefs a flag can't set: WebRTC may only use the proxy, and navigator.languages /
-    Accept-Language (which come from this pref, not from any CDP call, so workers agree)."""
+def write_prefs(profile_dir: Path, languages: Optional[List[str]], proxied: bool, windowed: bool = False):
+    """Profile prefs a flag can't set: the WebRTC policy, navigator.languages / Accept-Language
+    (which come from this pref, not from any CDP call, so workers agree) and the first window's size."""
     f = profile_dir / "Default" / "Preferences"
     try:
         prefs = json.loads(f.read_text(encoding="utf-8")) if f.exists() else {}
     except Exception:
         return log_err("Preferences unreadable; WebRTC and language prefs not written")
-    prefs.setdefault("webrtc", {}).update(ip_handling_policy="disable_non_proxied_udp",
-                                          multiple_routes_enabled=False, nonproxied_udp_enabled=False)
+    prefs.setdefault("webrtc", {}).update(ip_handling_policy=webrtc_policy(proxied),
+                                          multiple_routes_enabled=False, nonproxied_udp_enabled=not proxied)
     if languages:
         prefs.setdefault("intl", {})["accept_languages"] = ",".join(languages)
+    if windowed and "window_placement" not in prefs.setdefault("browser", {}):
+        # Chrome opens a new profile over half of a wide screen, almost square. Ours fills the screen, and
+        # restored it keeps the screen's shape. From then on the browser remembers what its user does.
+        s, _ = real_screen()
+        w, h = s["availWidth"], s["availHeight"]
+        prefs["browser"]["window_placement"] = {
+            "maximized": True, "left": w // 10, "top": h // 10, "right": w - w // 10, "bottom": h - h // 10,
+            "work_area_left": 0, "work_area_top": 0, "work_area_right": w, "work_area_bottom": h}
     f.parent.mkdir(parents=True, exist_ok=True)
     tmp = f.with_suffix(".smp.tmp")
     tmp.write_text(json.dumps(prefs), encoding="utf-8")
@@ -131,41 +88,84 @@ def write_prefs(profile_dir: Path, languages: Optional[List[str]]):
 
 # ------------------------------------------------------------------ fingerprint (Chrome dumps only)
 
-# Runs first in every document and frame. Only what CDP can't set natively; each patched
-# function keeps the native name, length, no-prototype shape and toString.
+# Runs first in every document, frame and worker. Only what CDP can't set natively; each patched
+# function keeps the native name, length, no-prototype shape and toString. What a page could replace
+# later to watch it (Reflect.apply, WeakMap.get) is taken at the start.
 FP_JS = r"""(() => {
+  'use strict';
   const fp = __FP__;
-  const real = new WeakMap();
+  const { apply } = Reflect;
+  const { get, set } = WeakMap.prototype;
   const nativeToString = Function.prototype.toString;
-  const toString = { toString() { return Reflect.apply(nativeToString, real.get(this) || this, arguments); } }.toString;
-  real.set(toString, nativeToString);
+  const toString = { toString() { return this === fp.key ? real : apply(nativeToString, apply(get, real, [this]) || this, []); } }.toString;
+  // Frames of one site share one register of patches, or a fresh iframe's own toString would show
+  // its parent's. The key is only handed to a toString with exactly this source, never to a page's.
+  const up = (() => { try { return (parent !== self ? parent : opener).Function.prototype.toString; } catch { return null; } })();
+  const ours = up && (() => { try { return apply(nativeToString, up, []) === apply(nativeToString, toString, []); } catch { return false; } })();
+  const real = ours ? apply(up, fp.key, []) : new WeakMap();
+  const hide = (fake, native) => apply(set, real, [fake, native]);
+  hide(toString, nativeToString);
   Object.defineProperty(Function.prototype, 'toString', { ...Object.getOwnPropertyDescriptor(Function.prototype, 'toString'), value: toString });
-  const getter = (proto, prop, value) => {
+  const getter = (type, prop, value) => {
+    const proto = self[type] && self[type].prototype;
     const d = proto && Object.getOwnPropertyDescriptor(proto, prop);
     if (!d || !d.get || value === undefined || value === null) return;
     const native = d.get;
     // The native getter runs first, so a wrong receiver still throws "Illegal invocation".
-    const fake = Object.getOwnPropertyDescriptor({ get [prop]() { Reflect.apply(native, this, []); return value; } }, prop).get;
-    real.set(fake, native);
+    const fake = Object.getOwnPropertyDescriptor({ get [prop]() { apply(native, this, []); return value; } }, prop).get;
+    hide(fake, native);
     Object.defineProperty(proto, prop, { ...d, get: fake });
   };
-  const webgl = (proto) => {
+  for (const type of fp.webgl ? ['WebGLRenderingContext', 'WebGL2RenderingContext'] : []) {
+    const proto = self[type] && self[type].prototype;
     const d = proto && Object.getOwnPropertyDescriptor(proto, 'getParameter');
-    if (!d || !fp.webgl) return;
+    if (!d) continue;
     const native = d.value;
     const fake = { getParameter(p) {
-      const v = Reflect.apply(native, this, arguments);
-      return p === 0x9245 ? fp.webgl.vendor : p === 0x9246 ? fp.webgl.renderer : v;
+      const v = apply(native, this, arguments);
+      return v === null ? v : p === 0x9245 ? fp.webgl.vendor : p === 0x9246 ? fp.webgl.renderer : v;
     } }.getParameter;
-    real.set(fake, native);
+    hide(fake, native);
     Object.defineProperty(proto, 'getParameter', { ...d, value: fake });
-  };
-  webgl(self.WebGLRenderingContext && WebGLRenderingContext.prototype);
-  webgl(self.WebGL2RenderingContext && WebGL2RenderingContext.prototype);
-  getter(self.Navigator && Navigator.prototype, 'deviceMemory', fp.deviceMemory);
-  if (fp.screen) for (const k of ['availWidth', 'availHeight', 'colorDepth', 'pixelDepth']) getter(self.Screen && Screen.prototype, k, fp.screen[k]);
+  }
+  for (const k of ['vendor', 'architecture']) getter('GPUAdapterInfo', k, fp.adapter && fp.adapter[k]);
+  for (const type of ['Navigator', 'WorkerNavigator']) getter(type, 'deviceMemory', fp.deviceMemory);
+  if (fp.screen) for (const k of ['availWidth', 'availHeight', 'colorDepth', 'pixelDepth']) getter('Screen', k, fp.screen[k]);
+  // The charge of this PC's battery is the same in every profile: they all show a PC on mains.
+  if (fp.battery) for (const [k, v] of [['charging', true], ['chargingTime', 0], ['dischargingTime', Infinity], ['level', 1]]) getter('BatteryManager', k, v);
 })();"""
 
+# The real graphics card, asked before any patch. WebGPU takes ~0.7 s, WebGL 0.02-0.3 s.
+CARD_JS = """(() => {
+  const gl = new OffscreenCanvas(1, 1).getContext('webgl');
+  return gl && gl.getExtension('WEBGL_debug_renderer_info') && [gl.getParameter(0x9245), gl.getParameter(0x9246)];
+})()"""
+FAMILY_JS = "Promise.resolve(navigator.gpu && navigator.gpu.requestAdapter()).then((a) => (a ? a.info.vendor + '/' + a.info.architecture : ''))"
+
+
+def windows_hint() -> str:
+    """This Windows in Chrome's Sec-CH-UA-Platform-Version ("19.0.0"), read where Chrome reads it."""
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\WindowsRuntime\WellKnownContracts") as k:
+            v = winreg.QueryValueEx(k, "Windows.Foundation.UniversalApiContract")[0]
+        return f"{v >> 16}.{v & 0xFFFF}.0"
+    except OSError:
+        return ""
+
+
+def chrome_brands(brands: List[Dict[str, str]], major: int) -> List[Dict[str, str]]:
+    """The brand list as Chrome sends it: "Google Chrome" beside the two a plain Chromium has, in
+    the order Chromium shuffles them into for that version (GenerateBrandVersionList)."""
+    if len(brands) != 2 or not any(b["brand"] == "Chromium" for b in brands):
+        return brands
+    chromium, other = sorted(brands, key=lambda b: b["brand"] != "Chromium")
+    order = list(itertools.permutations(range(3)))[major % 6]
+    placed = zip(order, (other, chromium, {**chromium, "brand": "Google Chrome"}))
+    return [b for _, b in sorted(placed, key=lambda p: p[0])]
+
+
+ABS_FILE = "abs-device.json"  # in the profile folder: what ABS reads at its start
 SANE_DPR = {1, 1.25, 1.5, 1.75, 2, 2.25, 2.5, 3}
 
 
@@ -251,6 +251,9 @@ class Tab:
 
 
 class ChromiumWorker:
+    first_tab_wait = 15  # seconds for the tab a hidden browser opens by itself
+    quit_grace = 7  # seconds more to quit by itself before it is ended (worker_runner.js ends us 15 s after "close")
+
     def __init__(self, args: argparse.Namespace):
         self.session_id = args.id
         self.browser_path = args.browser_path
@@ -271,10 +274,14 @@ class ChromiumWorker:
                 self.fp = json.loads(args.fingerprint) or {}
             except Exception as e:
                 log_err(f"Failed to parse fingerprint: {e}")
+        self.abs: Optional[Dict[str, Any]] = json.loads(args.abs) if args.abs else None
+        self.chrome_brand = args.chrome_brand
+        self.chrome_major = args.chrome_major
         self.browser = None
         self.geo: Dict[str, Any] = {}
         self.languages: Optional[List[str]] = None
-        self.scripts: List[str] = []  # fingerprint patch (if any) + auto-run scripts, every document
+        self.patch = ""  # the fingerprint patch, for documents and workers
+        self.scripts: List[str] = []  # that patch + auto-run scripts, every document
         self.ua_override: Optional[Dict[str, Any]] = None
         self.tabs: Dict[int, Tab] = {}
         self.by_session: Dict[str, Tab] = {}
@@ -318,6 +325,8 @@ class ChromiumWorker:
                     asyncio.create_task(self.adopt(child, info, p.get("waitingForDebugger")))
                 elif info.get("type") == "iframe":
                     asyncio.create_task(self.adopt_frame(child, p.get("waitingForDebugger")))
+                elif info.get("type") in WORKERS and not info.get("url", "").startswith("chrome-extension:"):
+                    asyncio.create_task(self.adopt_worker(child))
                 elif p.get("waitingForDebugger"):
                     asyncio.create_task(self.release(child))
             elif method == "Target.targetInfoChanged":
@@ -329,6 +338,8 @@ class ChromiumWorker:
                 t = self.by_target.get(p.get("targetId")) or self.by_session.get(p.get("sessionId"))
                 if t:
                     self.forget(t)
+            elif method == "Debugger.paused":
+                asyncio.create_task(self.patch_paused(sid))
             elif tab is None:
                 return
             elif method == "Page.frameNavigated" and not p["frame"].get("parentId"):
@@ -372,7 +383,7 @@ class ChromiumWorker:
         await self.quiet(self.cdp("Runtime.runIfWaitingForDebugger", sid))
         await self.quiet(self.cdp("Target.detachFromTarget", sessionId=sid))
 
-    def overrides(self, sid: str, tab: bool) -> list:
+    def overrides(self, sid: str) -> list:
         """Everything a document must see before its first script: geo, identity, patches."""
         out = []
         g = self.geo
@@ -382,30 +393,25 @@ class ChromiumWorker:
                 out.append(self.cdp("Emulation.setGeolocationOverride", sid, latitude=g["lat"], longitude=g["lon"], accuracy=50))
         if self.languages:
             out.append(self.cdp("Emulation.setLocaleOverride", sid, locale=self.languages[0]))
+        out += self.device(sid)
+        for source in self.scripts:
+            out.append(self.cdp("Page.addScriptToEvaluateOnNewDocument", sid, source=source))
+        # Cross-site iframes and workers are their own targets: they get the same treatment, paused until then.
+        out.append(self.attach_children(sid))
+        return out
+
+    def attach_children(self, sid: str):
+        return self.cdp("Target.setAutoAttach", sid, autoAttach=True, waitForDebuggerOnStart=True, flatten=True,
+                        filter=[{"type": "iframe", "exclude": False}, {"type": "worker", "exclude": False}])
+
+    def device(self, sid: str) -> list:
+        """What pages and workers alike take natively: brand, version and CPU cores."""
+        out = []
         if self.ua_override:
             out.append(self.cdp("Emulation.setUserAgentOverride", sid, **self.ua_override))
         if self.fp.get("hardwareConcurrency"):
             out.append(self.cdp("Emulation.setHardwareConcurrencyOverride", sid, hardwareConcurrency=int(self.fp["hardwareConcurrency"])))
-        metrics = self.screen_metrics()
-        if metrics and tab:
-            out.append(self.cdp("Emulation.setDeviceMetricsOverride", sid, **metrics))
-        for source in self.scripts:
-            out.append(self.cdp("Page.addScriptToEvaluateOnNewDocument", sid, source=source))
-        # Cross-site iframes are their own targets: they get the same treatment, paused until then.
-        out.append(self.cdp("Target.setAutoAttach", sid, autoAttach=True, waitForDebuggerOnStart=True, flatten=True,
-                            filter=[{"type": "iframe", "exclude": False}]))
         return out
-
-    def screen_metrics(self) -> Optional[Dict[str, Any]]:
-        """Headless only: a headless browser has no monitor (800x600 by default, a bot tell), so it
-        gets the fingerprint's screen. Headful keeps the real monitor, which the window matches."""
-        if not self.headless:
-            return None
-        s = self.fp.get("screen") or {}
-        dpr = self.fp.get("dpr")
-        return {"width": 0, "height": 0, "mobile": False,  # 0 = keep the real viewport
-                "deviceScaleFactor": dpr if dpr in SANE_DPR else 0,
-                "screenWidth": int(s.get("width") or 1920), "screenHeight": int(s.get("height") or 1080)}
 
     async def run_all(self, what: str, coros: list):
         for r in await asyncio.gather(*coros, return_exceptions=True):
@@ -425,7 +431,7 @@ class ChromiumWorker:
         self.by_session[sid] = tab
         self.by_target[tab.target_id] = tab
         setup = [self.cdp("Page.enable", sid), self.cdp("Page.setLifecycleEventsEnabled", sid, enabled=True),
-                 *self.overrides(sid, True)]
+                 *self.overrides(sid)]
         if self.proxy and self.proxy["username"]:
             setup.append(self.cdp("Fetch.enable", sid, handleAuthRequests=True, patterns=[{"urlPattern": "*"}]))
         await self.run_all("tab setup", setup)
@@ -444,9 +450,31 @@ class ChromiumWorker:
             w.set_result(tab)
 
     async def adopt_frame(self, sid: str, waiting: bool):
-        await self.run_all("frame setup", self.overrides(sid, False))
+        await self.run_all("frame setup", [self.cdp("Page.enable", sid), *self.overrides(sid)])
         if waiting:
             await self.quiet(self.cdp("Runtime.runIfWaitingForDebugger", sid))
+
+    async def adopt_worker(self, sid: str):
+        """A worker (dedicated, shared or service) shows the device its page shows. It stays attached:
+        letting go would drop the CPU cores and the brand. ponytail: that also keeps a site's service
+        worker awake, which Chrome would put to sleep after 30 s idle."""
+        g = self.geo
+        steps = [*self.device(sid), self.attach_children(sid)]
+        if g:
+            steps.append(self.cdp("Emulation.setTimezoneOverride", sid, timezoneId=g["timezone"]))
+        # WebGPU is put into a worker only just before its first script runs. With another make's card
+        # to show, the worker stops there once more (Debugger.paused) and is patched then.
+        late = self.fp.get("adapter") and None not in [
+            await self.quiet(self.cdp("Debugger.enable", sid)),
+            await self.quiet(self.cdp("Debugger.setInstrumentationBreakpoint", sid, instrumentation="beforeScriptExecution"))]
+        if self.patch and not late:
+            steps.append(self.cdp("Runtime.evaluate", sid, expression=self.patch))
+        await asyncio.gather(*steps, return_exceptions=True)  # some don't apply to every kind of worker
+        await self.quiet(self.cdp("Runtime.runIfWaitingForDebugger", sid))
+
+    async def patch_paused(self, sid: str):
+        await self.quiet(self.cdp("Runtime.evaluate", sid, expression=self.patch))
+        await self.quiet(self.cdp("Debugger.disable", sid))  # goes on, and `debugger;` stops nothing
 
     def forget(self, tab: Tab):
         if tab.closed:
@@ -508,8 +536,10 @@ class ChromiumWorker:
 
     # -------------------------------------------------------------- navigation
 
-    async def wait_lifecycle(self, tab: Tab, loader: Optional[str], wait_until: str, timeout_ms: float):
-        """Until document `loader` (the current one when None) reached `wait_until`."""
+    async def wait_lifecycle(self, tab: Tab, loader: Optional[str], wait_until: str, timeout_ms: float, left: Optional[str] = None):
+        """Until document `loader` (the current one when None) reached `wait_until`. A page may
+        forward itself before it has loaded (a login or language redirect in script), so any later
+        document counts too; `left` is the one the tab still shows until `loader` arrives."""
         if wait_until == "commit":
             return
         names = {"load": "load", "domcontentloaded": "DOMContentLoaded", "networkidle": "networkIdle"}
@@ -519,7 +549,8 @@ class ChromiumWorker:
         def reached():
             if tab.closed:
                 raise RuntimeError("the tab was closed while it was loading")
-            return names[wait_until] in tab.lifecycle.get(loader or tab.loader or "", ())
+            doc = loader if tab.loader == left else tab.loader
+            return names[wait_until] in tab.lifecycle.get(doc or "", ())
 
         async def wait():
             async with tab.changed:
@@ -528,12 +559,13 @@ class ChromiumWorker:
         await asyncio.wait_for(wait(), timeout_ms / 1000 if timeout_ms else None)
 
     async def navigate(self, tab: Tab, url: str, wait_until: str, timeout_ms: float):
+        left = tab.loader
         try:
             r = await asyncio.wait_for(self.cdp("Page.navigate", tab.session, url=url), timeout_ms / 1000 if timeout_ms else None)
             if r.get("errorText"):
                 raise RuntimeError(f"{r['errorText']} at {url}")
             if r.get("loaderId"):  # none: a same-document navigation, already done
-                await self.wait_lifecycle(tab, r["loaderId"], wait_until, timeout_ms)
+                await self.wait_lifecycle(tab, r["loaderId"], wait_until, timeout_ms, left)
         except asyncio.TimeoutError:
             raise RuntimeError(f"goto: timeout {int(timeout_ms)}ms exceeded navigating to {url}") from None
 
@@ -559,14 +591,15 @@ class ChromiumWorker:
         return res.get("value")
 
     async def eval_retry(self, tab: Tab, code: str, arg: Any, timeout_ms: float, gesture: bool = False):
+        left = tab.loader
         try:
             return await self.evaluate(tab, code, arg, gesture=gesture)
         except RuntimeError as e:
             # A navigation replaced the document mid-call: once the new page has a DOM, run again.
             msg = str(e).lower()
-            if "context was destroyed" not in msg and "cannot find context" not in msg:
+            if not any(m in msg for m in ("context was destroyed", "cannot find context", "target navigated")):
                 raise
-            await self.wait_lifecycle(tab, None, "domcontentloaded", timeout_ms)
+            await self.wait_lifecycle(tab, None, "domcontentloaded", timeout_ms, left)
             return await self.evaluate(tab, code, arg, gesture=gesture)
 
     async def element(self, tab: Tab, selector: str, state: str = "visible", act: Optional[str] = None,
@@ -811,27 +844,44 @@ class ChromiumWorker:
     # -------------------------------------------------------------- lifecycle
 
     async def identity(self):
-        """The UA override, when one is needed: headless says "HeadlessChrome", and a Chrome
-        fingerprint brings its OS parts. Brand and version always stay the real binary's: they
-        are read from the browser itself, on a secure page (userAgentData needs one)."""
+        """The device: headless says "HeadlessChrome", a Chrome fingerprint brings its OS parts, and a
+        profile without one gets a graphics card of this PC's own family. Version and brand always
+        stay the real binary's: they are read from the browser itself, on a secure page
+        (userAgentData needs one)."""
+        if self.abs:  # shows its device by itself, without a window too: nothing to patch
+            self.fp = {}
+            return
         product = await self.cdp("Browser.getVersion")
         ua = product.get("userAgent", "")
-        if not (self.headless or self.fp):
+        gpus = self.fp.pop("gpus", None)
+        self.fp.pop("screen", None)  # native already: launch_args without a window, else the real monitor
+        if self.fp:
+            self.fp["battery"] = True
+        elif "HeadlessChrome" not in ua:
             return
-        tab = await self.create_tab(background=True)
+        # `hidden`: no tab that flashes up in the window. (Chromium before 136 ignores it and opens one.)
+        url = f"http://127.0.0.1:{self.browser.config.port}/json/version"
+        target = (await self.cdp("Target.createTarget", hidden=True, url=url))["targetId"]
         try:
-            await self.navigate(tab, f"http://127.0.0.1:{self.browser.config.port}/json/version", "commit", 10000)
-            low = None
-            for _ in range(50):  # until the secure document is in
-                low = await self.quiet(self.evaluate(tab, "isSecureContext && navigator.userAgentData && navigator.userAgentData.toJSON()", None, 2000))
-                if low:
-                    break
-                await asyncio.sleep(0.1)
+            tab = SimpleNamespace(session=(await self.cdp("Target.attachToTarget", targetId=target, flatten=True))["sessionId"])
+            low, loop = None, asyncio.get_running_loop()
+            end, again = loop.time() + 20, loop.time() + 5
+            while not low and loop.time() < end:  # until the secure document is in: seconds on a busy PC
+                low = await self.quiet(self.evaluate(tab, "location.protocol === 'http:' && (navigator.userAgentData ? navigator.userAgentData.toJSON() : 'none')", None, 2000))
+                if not low and loop.time() > again:
+                    again += 5
+                    await self.quiet(asyncio.wait_for(self.cdp("Page.navigate", tab.session, url=url), 2))
+                await asyncio.sleep(0 if low else 0.1)
             if not low:
-                raise RuntimeError(f"no userAgentData on {tab.url}")
-            high = await self.quiet(self.evaluate(tab, "navigator.userAgentData.getHighEntropyValues(['fullVersionList', "
-                                                       "'uaFullVersion', 'platformVersion', 'architecture', 'bitness', "
-                                                       "'model', 'wow64'])", None, 3000)) or {}
+                raise TimeoutError("the page to read it on did not open")
+            if low == "none":
+                raise RuntimeError("this browser has no userAgentData")
+            high, _ = await asyncio.gather(
+                self.quiet(self.evaluate(tab, "navigator.userAgentData.getHighEntropyValues(['fullVersionList', "
+                                              "'uaFullVersion', 'platformVersion', 'architecture', 'bitness', "
+                                              "'model', 'wow64', 'formFactors'])", None, 3000)),
+                self.own_card(tab, gpus or {}))
+            high = high or {}
             full = str(product.get("product", "")).split("/")[-1]
             meta = {"brands": low["brands"], "platform": low.get("platform", "Windows"), "mobile": bool(low.get("mobile")),
                     # Some builds never answer high-entropy hints: then the real full version from
@@ -840,18 +890,48 @@ class ChromiumWorker:
                         {"brand": b["brand"], "version": f"{b['version']}.0.0.0" if "not" in b["brand"].lower() else full}
                         for b in low["brands"]],
                     "fullVersion": high.get("uaFullVersion") or full,
-                    "platformVersion": high.get("platformVersion", ""), "architecture": high.get("architecture", "x86"),
-                    "bitness": high.get("bitness", "64"), "model": high.get("model", ""), "wow64": bool(high.get("wow64"))}
+                    # Empty when the user agent came as an argument (launch_args).
+                    "platformVersion": high.get("platformVersion") or windows_hint(), "architecture": high.get("architecture") or "x86",
+                    "bitness": high.get("bitness") or "64", "model": high.get("model", ""), "wow64": bool(high.get("wow64")),
+                    "formFactors": high.get("formFactors") or ["Desktop"]}
+            if self.chrome_brand:
+                major = int(full.split(".")[0])
+                meta.update({k: chrome_brands(meta[k], major) for k in ("brands", "fullVersionList")})
             meta.update({k: v for k, v in (self.fp.get("uad") or {}).items() if v is not None})
             self.ua_override = {"userAgent": ua.replace("HeadlessChrome/", "Chrome/"),
                                 "platform": self.fp.get("platform") or "Win32", "userAgentMetadata": meta}
+        except asyncio.TimeoutError as e:
+            # Going on would show sites this PC's own device, and another one than at the last start.
+            log_err(f"identity: {e!r}")
+            raise RuntimeError("this PC was too busy to set up the profile's device. Close some programs and start it again") from None
         except Exception as e:
             log_err(f"could not read the browser's own client hints, UA left as is: {e!r}")
         finally:
-            await self.close_tab(tab)
+            await self.quiet(self.cdp("Target.closeTarget", targetId=target))
         if self.ua_override:
             await self.run_all("UA override", [self.cdp("Emulation.setUserAgentOverride", t.session, **self.ua_override)
                                                for t in self.open_tabs()])
+
+    async def own_card(self, tab, gpus: Dict[str, List[str]]):
+        """Another graphics card of the real one's family (device.js); an unknown one stays real."""
+        vendor, renderer = (gpus and await self.evaluate(tab, CARD_JS, None, 20000)) or ("", "")
+        family = next((cards for cards in gpus.values() for g in cards
+                       if g[-12:] in renderer or (g.startswith("NVIDIA") and g[:-11] in renderer)), None)
+        if renderer and not family:
+            name = await self.evaluate(tab, FAMILY_JS, None, 20000)
+            # A PC with two cards may answer with the other one here.
+            family = gpus.get(name) if name.split("/")[0] in renderer.lower() else None
+        if family:
+            self.fp["webgl"] = {"vendor": vendor, "renderer": re.sub(r"^ANGLE \(.*?\(0x[0-9A-Fa-f]{8}\)", lambda _: f"ANGLE ({family[0]}", renderer)}
+
+    async def install_scripts(self, auto_run: List[str]):
+        """The fingerprint patch, then the auto-run scripts, in every document from now on."""
+        if self.fp:
+            self.patch = FP_JS.replace("__FP__", json.dumps({**self.fp, "key": secrets.token_hex(16)}))
+        self.scripts = [*([self.patch] if self.patch else []), *auto_run]
+        for t in self.open_tabs():
+            for source in self.scripts:
+                await self.quiet(self.cdp("Page.addScriptToEvaluateOnNewDocument", t.session, source=source))
 
     async def apply_launch_extras(self):
         if self.cookies_import_file and self.cookies_import_file.exists():
@@ -908,30 +988,34 @@ class ChromiumWorker:
         if self.closing:
             return
         self.closing = True
+        left = []
         try:
             if self.browser:
                 await self.dump_cookies(force=True)
                 proc = self.browser._process
                 if proc and proc.returncode is None:
+                    left = process_tree(proc.pid)
                     await self.quiet(asyncio.wait_for(self.cdp("Browser.close"), 2))
-                    try:
-                        await asyncio.wait_for(proc.wait(), 2)
-                    except asyncio.TimeoutError:
-                        proc.kill()
+                    left = await asyncio.to_thread(still_running, left, 2)
         except Exception as e:
             log_err(f"Error during browser close: {e}")
         finally:
             emit("closed", reason=MANUAL_CLOSE if self.closed_by_user else "normal termination")
-            self.done.set()
+        # A busy PC needs up to 12 s for the rest. The next start of this profile waits for this process to
+        # end (handle.exited), so it ends only when the browser has let go of the profile's files.
+        if left:
+            await asyncio.to_thread(end_processes, left, self.quit_grace)
+        self.done.set()
 
     def launch_args(self) -> List[str]:
         args = [
             "--no-first-run", "--no-default-browser-check",
-            # WebRTC may only use the proxy (the profile prefs say the same): no direct UDP.
-            "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
-            "--webrtc-ip-handling-policy=disable_non_proxied_udp",
+            f"--force-webrtc-ip-handling-policy={webrtc_policy(bool(self.proxy))}",
+            f"--webrtc-ip-handling-policy={webrtc_policy(bool(self.proxy))}",
             "--disable-quic",
-            "--disable-features=Translate,Prerender2",
+            # Occlusion: a page that loads while other windows cover its own (several profiles started at
+            # once) would read outerWidth 0, a bot tell, and its timers and scripts would crawl.
+            "--disable-features=Translate,Prerender2,CalculateNativeWinOcclusion",
         ]
         if self.proxy:
             if self.proxy["scheme"].startswith("socks") and self.proxy["username"]:
@@ -943,11 +1027,41 @@ class ChromiumWorker:
             args.append(f"--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE {self.proxy['host']} , EXCLUDE localhost")
         if self.languages:
             args.append(f"--lang={self.languages[0]}")
+        if self.fp.get("text"):
+            contrast, gamma = self.fp["text"]
+            args += [f"--text-contrast={contrast}", f"--text-gamma={gamma}"]
         if self.headless:
-            s = self.fp.get("screen") or {}
-            args.append(f"--window-size={int(s.get('availWidth') or 1920)},{int(s.get('availHeight') or 1040)}")
-        args.append("about:blank")  # never the new-tab page, which loads remote content before we attach
+            # A hidden browser has no monitor (800x600, a bot tell): it gets the fingerprint's screen,
+            # else this PC's, so the profile looks the same with and without a window.
+            s, dpr = self.fp.get("screen") or {}, self.fp.get("dpr")
+            if not (s.get("width") and s.get("height")):
+                s, dpr = real_screen()
+            dpr = dpr if dpr in SANE_DPR else 1
+            w, h = int(s["width"]), int(s["height"])
+            aw, ah = int(s.get("availWidth") or w), int(s.get("availHeight") or h)
+            args += ["--window-position=0,0", f"--window-size={aw},{ah}"]
+            if self.chrome_major:
+                # The override of identity() misses worker scripts and what shared and service workers read.
+                args.append(f"--user-agent=Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{self.chrome_major}.0.0.0 Safari/537.36")
+            args.append(f"--screen-info={{{round(w * dpr)}x{round(h * dpr)} devicePixelRatio={dpr} "
+                        f"workAreaRight={round((w - aw) * dpr)} workAreaBottom={round((h - ah) * dpr)}}}")
+        if self.abs:
+            args.append(f"--fingerprint-config={self.profile_dir / ABS_FILE}")
+        # Never the new-tab page, which loads remote content before we attach. A window the browser opens by
+        # itself shows a warning bar about --host-resolver-rules, so run() opens the first one.
+        args.append("about:blank" if self.headless else "--no-startup-window")
         return args
+
+    async def start_browser(self):
+        """The running browser, connected."""
+        write_prefs(self.profile_dir, self.languages, bool(self.proxy), not self.headless)
+        if self.abs:
+            where = {"timezone": self.geo.get("timezone"), "locale": self.languages and self.languages[0]}
+            device = {k: v for k, v in {**self.abs, **where}.items() if v is not None}
+            (self.profile_dir / ABS_FILE).write_text(json.dumps(device), encoding="utf-8")
+        return await nodriver.Browser.create(ChromeConfig(
+            user_data_dir=str(self.profile_dir), headless=self.headless,
+            browser_executable_path=self.browser_path, browser_args=self.launch_args()))
 
     async def run(self):
         loop = asyncio.get_running_loop()
@@ -963,22 +1077,16 @@ class ChromiumWorker:
                 self.languages = languages_for(self.geo["locale"])
             elif self.fp.get("languages"):
                 self.languages = list(self.fp["languages"])
-            write_prefs(self.profile_dir, self.languages)
-            if self.fp:
-                self.scripts.append(FP_JS.replace("__FP__", json.dumps(self.fp)))
             init_scripts = []
             if self.init_scripts_file and self.init_scripts_file.exists():
                 try:
                     init_scripts = json.loads(self.init_scripts_file.read_text(encoding="utf-8"))
                 except Exception as e:
                     log_err(f"Failed to read init scripts: {e}")
-            self.scripts += init_scripts
-            config = ChromeConfig(user_data_dir=str(self.profile_dir), headless=self.headless,
-                                  browser_executable_path=self.browser_path, browser_args=self.launch_args())
             if not self.headless:
                 # Its own taskbar button, not one shared by every profile of this browser (worker_common).
                 taskbar_identity(self.session_id, lambda: not self.closing)
-            self.browser = await nodriver.Browser.create(config)
+            self.browser = await self.start_browser()
             kill_with_worker(self.browser._process.pid)
             self.browser.process_event = self.on_cdp
             await self.cdp("Target.setDiscoverTargets", discover=True)
@@ -987,16 +1095,17 @@ class ChromiumWorker:
             await self.quiet(self.cdp("Browser.setPermission", permission={"name": "geolocation"},
                                       setting="granted" if spoof else "denied"))
             await self.cdp("Target.setAutoAttach", autoAttach=True, waitForDebuggerOnStart=True, flatten=True,
-                           filter=[{"type": "page", "exclude": False}])
+                           filter=[{"type": t, "exclude": False} for t in ("page", "shared_worker", "service_worker")])
             if init_scripts:
                 emit("init_scripts", count=len(init_scripts))
-            end = loop.time() + 15
+            end = loop.time() + (self.first_tab_wait if self.headless else 0)
             while not self.open_tabs() and loop.time() < end:
                 await asyncio.sleep(0.05)
             if not self.open_tabs():
                 await self.create_tab()
             await asyncio.gather(*(t.ready for t in self.open_tabs()))
             await self.identity()
+            await self.install_scripts(init_scripts)
             await self.apply_launch_extras()
             self.started = True
             # cdpPort: nodriver's DevTools port on 127.0.0.1, for POST /api/sessions/:id/cdp (ENGINE.md §7).
@@ -1020,7 +1129,7 @@ class ChromiumWorker:
             t.cancel()
 
 
-def main():
+def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Chromium browser worker")
     parser.add_argument("--id", required=True)
     parser.add_argument("--profile-dir", required=True)
@@ -1035,9 +1144,15 @@ def main():
     parser.add_argument("--geolocation", default="block", help="block | spoof")
     parser.add_argument("--geo", default=None, help="JSON {ip, country, timezone, lat, lon} of the proxy exit")
     parser.add_argument("--prefs", default=None, help="Firefox prefs: ignored by Chromium")
-    args, _ = parser.parse_known_args()
+    parser.add_argument("--chrome-brand", action="store_true", help="A Chrome build that calls itself only Chromium: name it as Chrome does")
+    parser.add_argument("--chrome-major", type=int, default=None, help="This Chrome's version, for its user agent without a window")
+    parser.add_argument("--abs", default=None, help="JSON: the device for an ABS build, in its own keys")
+    return parser.parse_known_args()[0]
+
+
+def main():
     try:
-        asyncio.run(ChromiumWorker(args).run())
+        asyncio.run(ChromiumWorker(parse_args()).run())
         os._exit(0)
     except BaseException:
         os._exit(1)

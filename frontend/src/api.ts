@@ -68,7 +68,7 @@ export const api = {
   createSession: (data: { name: string; proxyKey?: string; fingerprintFile?: string; browser?: string }) =>
     post<SessionRecord>('/api/sessions/create', data),
   autoGenerateSessions: (count: number, prefix: string) =>
-    post<{ created: SessionRecord[]; existing: SessionRecord[] }>('/api/sessions/auto', { count, prefix }),
+    post<{ created: SessionRecord[]; existing: SessionRecord[]; skipped: Array<{ name: string; error: string }> }>('/api/sessions/auto', { count, prefix }),
   importAccounts: (csvContent: string) =>
     post<{ ok: boolean; count: number; created: number; existing: number }>('/api/accounts/import', { csvContent }),
   patchSession: (id: string, body: Record<string, unknown>) => patch<SessionRecord>(`/api/sessions/${enc(id)}`, body),
@@ -100,6 +100,9 @@ export const api = {
   /* resources */
   getResources: () =>
     fetchJson<{ proxies: ProxyResource[]; fingerprints: FingerprintResource[] }>('/api/resources'),
+  /** Deletes the files for good; profiles keep their own copy of the values. */
+  deleteFingerprints: (files: string[]) =>
+    post<{ deleted: number; failed: Array<{ file: string; error: string }> }>('/api/fingerprints/delete', { files }),
   testProxy: (proxy: ProxyResource) => post<Omit<ProxyProbe, 'status'> & { ok: boolean }>('/api/proxies/test', proxy),
 
   /* scripts */

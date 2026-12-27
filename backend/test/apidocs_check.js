@@ -80,6 +80,7 @@ async function main() {
 
   const t1 = await req("/api/app", { method: "PATCH", body: { trafficSaver: true } });
   check("PATCH trafficSaver=true persists", t1.json?.trafficSaver === true && JSON.parse(fs.readFileSync(APP, "utf8")).trafficSaver === true, t1.text.slice(0, 120));
+  check("blockTrackers: off by default, only true or false", a0.json?.blockTrackers === false && (await req("/api/app", { method: "PATCH", body: { blockTrackers: 1 } })).code === 400);
   check("PATCH trafficSaver='yes' is refused", (await req("/api/app", { method: "PATCH", body: { trafficSaver: "yes" } })).code === 400);
 
   const c1 = await req("/api/app", { method: "PATCH", body: { checkPages: [" https://example.com/a ", "https://example.com/a", "http://127.0.0.1:8080/x"] } });
@@ -165,13 +166,6 @@ async function cdpChecks() {
   check("cdp: a running Stealth Firefox profile → 409 as well", running.code === 409 && /Stealth Firefox/.test(running.json?.error || ""), running.text.slice(0, 160));
 
   const list = await browsers.list();
-  const ff = list.find((b) => b.kind === "firefox-manual" && b.installed);
-  if (ff) {
-    FAKE["qa-apidocs-ff"] = { id: "qa-apidocs-ff", browser: ff.id };
-    const r = await cdp("qa-apidocs-ff");
-    check(`cdp: manual Firefox profile (${ff.name}) → 409`, r.code === 409 && r.json?.error === `${ff.name} has no CDP endpoint: it is a manual-only browser`, r.text.slice(0, 160));
-  } else check("cdp: manual Firefox profile → 409 (skipped: none installed)", true);
-
   const chrome = list.find((b) => b.id === "chrome" && b.installed) || list.find((b) => b.kind === "chromium" && b.installed && !b.limited);
   if (!chrome) return check("cdp: running Chromium profile (skipped: no Chromium browser installed)", true);
   FAKE[CDP_ID] = { id: CDP_ID, browser: chrome.id };

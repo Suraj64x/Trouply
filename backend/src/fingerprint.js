@@ -1,23 +1,11 @@
 const fs = require("fs");
 const path = require("path");
 const zlib = require("zlib");
+const gunzip = require("util").promisify(zlib.gunzip);
+const { writeFileAtomic } = require("./fsutil");
 
 // Point to root resources/fpts
 const FPTS_DIR = path.resolve(__dirname, "..", "..", "resources", "fpts");
-
-const TIMEZONES = [
-  "America/New_York",
-  "America/Chicago",
-  "America/Denver",
-  "America/Los_Angeles",
-  "America/Phoenix",
-];
-
-function timezoneFromHost(host) {
-  let n = 0;
-  for (const ch of String(host)) n = (n + ch.charCodeAt(0)) % TIMEZONES.length;
-  return TIMEZONES[n];
-}
 
 function listFptFiles() {
   if (!fs.existsSync(FPTS_DIR)) return [];
@@ -52,47 +40,26 @@ function decodeUserAgentData(b64) {
   }
 }
 
-// The proxy EXIT's geo, asked through the proxy: the gateway host can sit elsewhere, and looking
-// it up from this machine would tell the geo service which proxy you use.
-async function lookupProxyGeo(proxy) {
-  if (!proxy?.host) return null;
-  try {
-    const { fetchVia } = require("./tunnel");
-    const res = await fetchVia({ ...proxy, scheme: proxy.scheme || "http" }, "http://ip-api.com/json?fields=status,timezone,countryCode,lat,lon", {
-      timeoutMs: 5000,
-    });
-    const data = JSON.parse(res.body);
-    if (data.status === "success" && data.timezone) return data;
-  } catch {
-    // offline or rate-limited
-  }
-  return null;
-}
-
-async function buildFingerprint(file, proxy) {
-  const raw = loadFptRaw(file);
+/** What the app needs from a dump (~4 MB of JSON): about 1 KB, read once and kept in the cache file. */
+function digest(file, raw) {
   const attr = raw.attr || {};
   const ua = raw.ua || attr["navigator.userAgent"] || "";
-  const chromeVersion = (ua.match(/Chrome\/([\d.]+)/) || [])[1] || "149.0.0.0";
   const { locale, languages } = parseLang(raw.lang);
-  const geo = await lookupProxyGeo(proxy);
   const width = Number(attr["screen.width"] || raw.width || 1920);
   const height = Number(attr["screen.height"] || raw.height || 1080);
-  const dpr = Number(attr["window.devicePixelRatio"] || 1) || 1;
   return {
     file,
-    chromeVersion,
+    chromeVersion: (ua.match(/(?:Chrome|Firefox)\/([\d.]+)/) || [])[1] || "",
     userAgent: ua,
     platform: attr["navigator.platform"] || "Win32",
     locale,
     languages,
-    timezone: geo?.timezone || (proxy?.host ? timezoneFromHost(proxy.host) : "America/New_York"),
     hardwareConcurrency: Number(attr.hardwareConcurrency || 8),
     deviceMemory: Number(attr.deviceMemory || 8),
     maxTouchPoints: Number(attr.maxTouchPoints || 0),
     vendor: attr["navigator.vendor"] || "Google Inc.",
     appVersion: attr["navigator.appVersion"] || "",
-    viewport: { width, height, deviceScaleFactor: dpr },
+    viewport: { width, height, deviceScaleFactor: Number(attr["window.devicePixelRatio"] || 1) || 1 },
     screen: {
       width,
       height,
@@ -108,115 +75,38 @@ async function buildFingerprint(file, proxy) {
         "ANGLE (Intel, Intel(R) UHD Graphics 630 Direct3D11 vs_5_0 ps_5_0, D3D11)",
     },
     userAgentData: decodeUserAgentData(raw.useragentdata),
-    geo: geo
-      ? { countryCode: geo.countryCode, lat: geo.lat, lon: geo.lon }
-      : undefined,
   };
 }
 
-async function generateFingerprint(proxy, usedFiles = []) {
-  const free = listFptFiles().filter((f) => !usedFiles.includes(f));
-  if (!free.length) throw new Error("no unused fingerprints left in resources/fpts");
-  return buildFingerprint(free[Math.floor(Math.random() * free.length)], proxy);
-}
+/** A dump that can't be read: listed with its error, never given to a profile. */
+const damaged = (file, err) => ({ ...digest(file, {}), error: err.message });
 
-function chromeMajor(fp) {
-  return String(fp.chromeVersion || "149").split(".")[0];
-}
-
-async function applyFingerprint(page, fp) {
-  const major = chromeMajor(fp);
-  const uad = fp.userAgentData;
-  await page.setUserAgent(fp.userAgent);
-  await page.setExtraHTTPHeaders({
-    "Accept-Language": `${fp.locale},${fp.languages.filter((l) => l !== fp.locale).join(",")};q=0.9`,
-  });
-  const client = await page.createCDPSession();
-  await client.send("Emulation.setTimezoneOverride", { timezoneId: fp.timezone });
-  await client.send("Emulation.setLocaleOverride", { locale: fp.locale });
-  await client.send("Emulation.setUserAgentOverride", {
-    userAgent: fp.userAgent,
-    acceptLanguage: fp.locale,
-    platform: fp.platform === "Win32" ? "Windows" : fp.platform,
-    userAgentMetadata: uad
-      ? {
-          brands: uad.brands || [],
-          fullVersion: uad.fullVersion || fp.chromeVersion,
-          fullVersionList: uad.fullVersionList || [],
-          platform: uad.platform || "Windows",
-          platformVersion: uad.platformVersion || "15.0.0",
-          architecture: uad.architecture || "x86",
-          model: uad.model || "",
-          mobile: Boolean(uad.mobile),
-          bitness: uad.bitness || "64",
-          wow64: Boolean(uad.wow64),
-        }
-      : {
-          brands: [
-            { brand: "Google Chrome", version: major },
-            { brand: "Chromium", version: major },
-            { brand: "Not.A/Brand", version: "24" },
-          ],
-          fullVersion: fp.chromeVersion,
-          platform: "Windows",
-          platformVersion: "15.0.0",
-          architecture: "x86",
-          model: "",
-          mobile: false,
-          bitness: "64",
-          wow64: false,
-        },
-  });
-  await client.send("Emulation.setDeviceMetricsOverride", {
-    width: fp.viewport.width,
-    height: fp.viewport.height,
-    deviceScaleFactor: fp.viewport.deviceScaleFactor,
-    mobile: false,
-  });
-  if (fp.geo?.lat != null && fp.geo?.lon != null) {
-    await client.send("Emulation.setGeolocationOverride", {
-      latitude: fp.geo.lat,
-      longitude: fp.geo.lon,
-      accuracy: 80,
-    });
+/** A dump's digest: from the cache, or read from the file once. */
+function readDigest(file) {
+  const cache = loadCache();
+  if (!cache.has(file)) {
+    try {
+      cache.set(file, digest(file, loadFptRaw(file)));
+    } catch (err) {
+      cache.set(file, damaged(file, err));
+    }
+    scheduleSaveCache();
   }
-  await page.evaluateOnNewDocument((fp) => {
-    const nav = {
-      hardwareConcurrency: fp.hardwareConcurrency,
-      deviceMemory: fp.deviceMemory,
-      platform: fp.platform,
-      language: fp.locale,
-      languages: fp.languages,
-      userAgent: fp.userAgent,
-      vendor: fp.vendor || "Google Inc.",
-      maxTouchPoints: fp.maxTouchPoints || 0,
-    };
-    if (fp.appVersion) nav.appVersion = fp.appVersion;
-    for (const [key, value] of Object.entries(nav)) {
-      Object.defineProperty(navigator, key, { get: () => value });
-    }
-    for (const [key, value] of Object.entries(fp.screen)) {
-      Object.defineProperty(screen, key, { get: () => value });
-    }
-    const patchWebGL = (glProto) => {
-      if (!glProto) return;
-      const original = glProto.getParameter;
-      glProto.getParameter = function (param) {
-        if (param === 37445) return fp.webgl.vendor;
-        if (param === 37446) return fp.webgl.renderer;
-        return original.call(this, param);
-      };
-    };
-    if (typeof WebGLRenderingContext !== "undefined") {
-      patchWebGL(WebGLRenderingContext.prototype);
-    }
-    if (typeof WebGL2RenderingContext !== "undefined") {
-      patchWebGL(WebGL2RenderingContext.prototype);
-    }
-  }, fp);
+  return cache.get(file);
 }
 
-const CACHE_FILE = path.resolve(__dirname, "..", "..", "data", "fingerprints_cache.json");
+/**
+ * The fingerprint a record stores. It holds no timezone: looking one up through the proxy took up
+ * to 5 s per profile with the store locked, and nothing read it. Every launch asks the proxy's
+ * exit for the real one (worker_runner.js exitGeo).
+ */
+function buildFingerprint(file) {
+  const fp = readDigest(file);
+  if (fp.error) throw new Error(`${file} can't be read: ${fp.error}`);
+  return structuredClone(fp);
+}
+
+const CACHE_FILE = path.resolve(__dirname, "..", "..", "data", "fingerprints.json");
 let memoryCache = null;
 let saveTimer = null;
 
@@ -239,13 +129,13 @@ function scheduleSaveCache() {
   saveTimer = setTimeout(() => {
     saveTimer = null;
     try {
-      if (!memoryCache) return;
-      const dataDir = path.dirname(CACHE_FILE);
-      if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
-      const obj = Object.fromEntries(memoryCache);
-      fs.writeFileSync(CACHE_FILE, JSON.stringify(obj));
-    } catch {}
+      // A damaged dump is tried again next start: it may have been half copied.
+      writeFileAtomic(CACHE_FILE, JSON.stringify(Object.fromEntries([...memoryCache].filter(([, fp]) => !fp.error))));
+    } catch {
+      // only a cache
+    }
   }, 1000);
+  saveTimer.unref();
 }
 
 function parseFilenameMeta(file) {
@@ -261,80 +151,71 @@ function parseFilenameMeta(file) {
   };
 }
 
-function inspectFingerprint(file) {
-  const cache = loadCache();
-  if (cache.has(file)) {
-    return cache.get(file);
-  }
+/** A software renderer (SwiftShader, llvmpipe, Basic Render): real computers almost never show one. */
+const softwareGpu = (renderer) => /swiftshader|llvmpipe|basic render|software/i.test(renderer || "");
 
-  const meta = parseFilenameMeta(file);
-  try {
-    const raw = loadFptRaw(file);
-    const attr = raw.attr || {};
-    const ua = raw.ua || attr["navigator.userAgent"] || "";
-    const chromeVersion = (ua.match(/Chrome\/([\d.]+)/) || [])[1] || "120.0";
-    const width = Number(attr["screen.width"] || raw.width || 1920);
-    const height = Number(attr["screen.height"] || raw.height || 1080);
-    const details = {
-      file,
-      shortId: meta.shortId,
-      country: meta.country,
-      browserName: meta.browserName,
-      format: file.endsWith(".gz") ? "json.gz" : "json",
-      userAgent: ua,
-      chromeVersion,
-      platform: attr["navigator.platform"] || "Win32",
-      viewport: `${width}x${height}`,
-      webglVendor: raw.webgl_properties?.unmaskedVendor || "Google Inc. (Intel)",
-      webglRenderer: raw.webgl_properties?.unmaskedRenderer || "Direct3D11",
-      hardwareConcurrency: Number(attr.hardwareConcurrency || 8),
-      deviceMemory: Number(attr.deviceMemory || 8),
-      lang: raw.lang || "en-US",
-    };
-    cache.set(file, details);
-    scheduleSaveCache();
-    return details;
-  } catch (err) {
-    const fallback = {
-      file,
-      shortId: meta.shortId,
-      country: meta.country,
-      browserName: meta.browserName,
-      format: file.endsWith(".gz") ? "json.gz" : "json",
-      userAgent: "",
-      chromeVersion: "120.0",
-      platform: "Win32",
-      viewport: "1920x1080",
-      webglVendor: "Default",
-      webglRenderer: "Default",
-      hardwareConcurrency: 8,
-      deviceMemory: 8,
-      lang: "en-US",
-      error: err.message,
-    };
-    cache.set(file, fallback);
-    return fallback;
-  }
+/** One row of the fingerprint list. */
+function inspectFingerprint(file) {
+  const fp = readDigest(file);
+  return {
+    file,
+    ...parseFilenameMeta(file),
+    format: file.endsWith(".gz") ? "json.gz" : "json",
+    userAgent: fp.userAgent,
+    chromeVersion: fp.chromeVersion,
+    platform: fp.platform,
+    viewport: `${fp.viewport.width}x${fp.viewport.height}`,
+    webglVendor: fp.webgl.vendor,
+    webglRenderer: fp.webgl.renderer,
+    softwareGpu: softwareGpu(fp.webgl.renderer),
+    hardwareConcurrency: fp.hardwareConcurrency,
+    deviceMemory: fp.deviceMemory,
+    lang: fp.languages.join(","),
+    ...(fp.error && { error: fp.error }),
+  };
 }
 
-// Pre-warm cache synchronously if cache file exists, or lazy load
-function warmFingerprintsCache() {
-  const files = listFptFiles();
-  const cache = loadCache();
-  let dirty = false;
-  for (const file of files) {
-    if (!cache.has(file)) {
-      inspectFingerprint(file);
-      dirty = true;
+/** Deletes dumps for good. Only names the list has, so no path leads out of the folder. */
+async function deleteFingerprints(files) {
+  const listed = new Set(listFptFiles());
+  const failed = [];
+  let deleted = 0;
+  for (const file of new Set(files)) {
+    if (!listed.has(file)) continue;
+    try {
+      await fs.promises.unlink(path.join(FPTS_DIR, file));
+      loadCache().delete(file);
+      deleted += 1;
+    } catch (err) {
+      failed.push({ file, error: err.message });
     }
   }
-  if (dirty) {
-    try {
-      const dataDir = path.dirname(CACHE_FILE);
-      if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
-      fs.writeFileSync(CACHE_FILE, JSON.stringify(Object.fromEntries(cache)));
-    } catch {}
-  }
+  if (deleted) scheduleSaveCache();
+  return { deleted, failed };
+}
+
+let warming = null;
+
+/**
+ * Reads every dump not in the cache yet, unzipping off the main thread, so the server answers
+ * meanwhile. Resolves at once when there is nothing to read; calls share one run.
+ */
+function warmFingerprintsCache() {
+  const cache = loadCache();
+  const todo = listFptFiles().filter((f) => !cache.has(f));
+  if (!todo.length) return warming || Promise.resolve();
+  const next = async () => {
+    for (let file; (file = todo.pop()); ) {
+      try {
+        const buf = await fs.promises.readFile(path.join(FPTS_DIR, file));
+        cache.set(file, digest(file, JSON.parse(file.endsWith(".gz") ? await gunzip(buf) : buf)));
+      } catch (err) {
+        cache.set(file, damaged(file, err));
+      }
+      scheduleSaveCache();
+    }
+  };
+  return (warming ??= Promise.all([next(), next(), next(), next()]).finally(() => (warming = null)));
 }
 
 module.exports = {
@@ -342,8 +223,8 @@ module.exports = {
   listFptFiles,
   loadFptRaw,
   inspectFingerprint,
+  softwareGpu,
   warmFingerprintsCache,
   buildFingerprint,
-  generateFingerprint,
-  applyFingerprint,
+  deleteFingerprints,
 };

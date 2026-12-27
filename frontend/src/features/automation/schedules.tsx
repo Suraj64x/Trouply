@@ -64,7 +64,7 @@ const matches = (sessions: SessionRecord[], kind: TargetKind, value: string | st
 const LastChip: React.FC<{ s: Schedule }> = ({ s }) => {
   const l = s.lastRun;
   if (!l) return <span className="dim">—</span>;
-  const title = `${new Date(l.at).toLocaleString()}${l.note ? ` · ${l.note}` : ''}`;
+  const title = `${new Date(l.at).toLocaleString()}${l.note ? `: ${l.note}` : ''}`;
   const chip = !l.runId ? (
     <span className="badge warn">Skipped</span>
   ) : !l.done ? (
@@ -73,7 +73,7 @@ const LastChip: React.FC<{ s: Schedule }> = ({ s }) => {
     </span>
   ) : l.failed ? (
     <span className="badge error">
-      {l.failed} failed{l.ok ? ` · ${l.ok} ok` : ''}
+      {l.failed} failed{l.ok ? `, ${l.ok} ok` : ''}
     </span>
   ) : (
     <span className="badge label">{l.ok} ok</span>
@@ -133,7 +133,7 @@ export const SchedulesView: React.FC<{
   };
 
   const scriptText = (s: Schedule) => {
-    if ('builtin' in s.script) return `Warm-up · ${plural(s.script.input.sites.length, 'site')}`;
+    if ('builtin' in s.script) return `Warm-up of ${plural(s.script.input.sites.length, 'site')}`;
     const id = s.script.scriptId;
     return scripts.find((x) => x.id === id)?.name ?? null;
   };
@@ -455,7 +455,7 @@ const ScheduleEditor: React.FC<{ schedule: Schedule | null; onClose: () => void;
             </button>
           )}
           <span className="hint">
-            {kind === 'ids' ? `${ids.length} chosen · ` : ''}matches {matched} now
+            {kind === 'ids' ? `${ids.length} chosen, ` : ''}matches {matched} now
           </span>
         </div>
       </div>

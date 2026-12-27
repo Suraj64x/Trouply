@@ -218,7 +218,7 @@ export const NotesPopover: React.FC<{
         }}
       />
       <div className="inline">
-        <span className="hint grow">Enter saves · Esc cancels</span>
+        <span className="hint grow">Enter saves, Esc cancels</span>
         <button className="btn xs primary" onClick={save} disabled={busy}>
           {busy && <Loader2 size={11} className="spin" />} Save
         </button>
@@ -274,7 +274,7 @@ export const FilterMenu: React.FC<{
           {allTags.length > 1 && (
             <button onClick={() => set({ tagMode: f.tagMode === 'any' ? 'all' : 'any' })} aria-label={`Match ${f.tagMode} selected tag. Switch`}>
               <span className="tick" />
-              Match {f.tagMode === 'any' ? 'any' : 'all'} · switch
+              {f.tagMode === 'any' ? 'Match any of these' : 'Match all of these'}
             </button>
           )}
           {allTags.map((t) => {
@@ -421,7 +421,7 @@ export const FolderStrip: React.FC<{
           left
           trigger={(t) => (
             <button className="btn xs ghost" {...t}>
-              More · {more.length}
+              {more.length} more
             </button>
           )}
         >

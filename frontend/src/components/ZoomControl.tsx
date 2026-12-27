@@ -5,11 +5,13 @@ import { ZOOM_MAX, ZOOM_MIN, ZOOM_STEPS, clampZoom, stepZoom } from '../zoom';
 
 const pct = (z: number) => `${Math.round(z * 100)}%`;
 
-/** The panel zoom in the top bar: a readout that opens steps, presets and reset. */
+/** The panel zoom in the sidebar: a readout that opens steps, presets and reset. */
 export const ZoomControl: React.FC<{ zoom: number; onZoom: (z: number) => void }> = ({ zoom, onZoom }) => {
   const set = (z: number) => onZoom(clampZoom(z));
   return (
     <Menu
+      up
+      left
       trigger={(t) => (
         <button className="zoom-btn" aria-label={`Panel zoom ${pct(zoom)}`} aria-haspopup="menu" data-tip="Panel zoom" {...t}>
           {pct(zoom)}

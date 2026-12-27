@@ -5,6 +5,7 @@ import {
   ChevronLeft,
   ChevronRight,
   CircleAlert,
+  Loader2,
   CircleCheck,
   Copy,
   Info,
@@ -111,7 +112,7 @@ export const Modal: React.FC<{
       <div ref={ref} className="modal" style={{ maxWidth: width }} role="dialog" aria-modal="true" aria-label={title}>
         <div className="modal-head">
           <h2>{title}</h2>
-          <button className="icon-btn" onClick={onClose} aria-label="Close">
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
             <X size={15} />
           </button>
         </div>
@@ -173,7 +174,7 @@ export const UIProvider: React.FC<{ children: React.ReactNode }> = ({ children }
             <div key={t.id} className={`toast ${t.kind}`}>
               <Icon size={15} />
               <span>{t.text}</span>
-              <button
+              <button type="button"
                 className="icon-btn xs"
                 onClick={() => setToasts((p) => p.filter((x) => x.id !== t.id))}
                 aria-label="Dismiss"
@@ -191,10 +192,10 @@ export const UIProvider: React.FC<{ children: React.ReactNode }> = ({ children }
           onClose={() => settle(false)}
           footer={
             <>
-              <button className="btn" onClick={() => settle(false)}>
+              <button type="button" className="btn" onClick={() => settle(false)}>
                 Cancel
               </button>
-              <button className={`btn ${ask.danger ? 'danger' : 'primary'}`} onClick={() => settle(true)}>
+              <button type="button" className={`btn ${ask.danger ? 'danger' : 'primary'}`} onClick={() => settle(true)}>
                 {ask.confirmLabel || 'Confirm'}
               </button>
             </>
@@ -220,7 +221,7 @@ export const Toolbar: React.FC<{ title: string; count?: number; children?: React
   <header className="section-head">
     <h1>
       {title}
-      {count !== undefined && <span className="badge">{count}</span>}
+      {count !== undefined && <span className="n">{count}</span>}
     </h1>
     <span className="grow" />
     {children}
@@ -243,6 +244,22 @@ export const Empty: React.FC<{
   </div>
 );
 
+/** What went wrong, without the attempts listed under it; the log has the rest. */
+export const firstLine = (text = '') => text.split('\n')[0];
+
+export type Pending = 'loading' | 'failed' | undefined;
+
+/** In place of a list that hasn't arrived, so it is never mistaken for an empty one. */
+export const Waiting: React.FC<{ what: string; state: Pending }> = ({ what, state }) => (
+  <div className="table-wrap">
+    {state === 'failed' ? (
+      <Empty icon={<CircleAlert size={20} />} text={`The ${what} didn’t load`} />
+    ) : (
+      <Empty icon={<Loader2 size={20} className="spin dim" />} text={`Loading ${what}`} />
+    )}
+  </div>
+);
+
 export const CheckBox: React.FC<{ state: boolean | 'mixed'; onClick: () => void; label: string }> = ({
   state,
   onClick,
@@ -250,7 +267,7 @@ export const CheckBox: React.FC<{ state: boolean | 'mixed'; onClick: () => void;
 }) => {
   const Icon = state === 'mixed' ? SquareMinus : state ? SquareCheck : Square;
   return (
-    <button
+    <button type="button"
       className="check"
       role="checkbox"
       aria-checked={state === 'mixed' ? 'mixed' : state}
@@ -280,7 +297,7 @@ export const Stepper: React.FC<{
   };
   return (
     <div className="stepper" role="group" aria-label={label}>
-      <button onClick={() => onStep(-1)} disabled={value <= min} aria-label={`${label} down`}>
+      <button type="button" onClick={() => onStep(-1)} disabled={value <= min} aria-label={`${label} down`}>
         <Minus size={12} />
       </button>
       {onSet ? (
@@ -304,7 +321,7 @@ export const Stepper: React.FC<{
       ) : (
         <span aria-live="polite">{value}</span>
       )}
-      <button onClick={() => onStep(1)} disabled={value >= max} aria-label={`${label} up`}>
+      <button type="button" onClick={() => onStep(1)} disabled={value >= max} aria-label={`${label} up`}>
         <Plus size={12} />
       </button>
     </div>
@@ -331,7 +348,7 @@ export const Pager: React.FC<{
       <Menu
         fixed
         trigger={(t) => (
-          <button className="page-size" aria-label={`Rows per page: ${pageSize}`} aria-haspopup="menu" {...t}>
+          <button type="button" className="page-size" aria-label={`Rows per page: ${pageSize}`} aria-haspopup="menu" {...t}>
             <b>{pageSize}</b> per page <ChevronDown size={13} />
           </button>
         )}
@@ -340,7 +357,7 @@ export const Pager: React.FC<{
           <div className="page-size-menu" role="menu">
             <div className="menu-head">Rows per page</div>
             {PAGE_SIZES.map((n) => (
-              <button
+              <button type="button"
                 key={n}
                 role="menuitemradio"
                 aria-checked={n === pageSize}
@@ -353,7 +370,7 @@ export const Pager: React.FC<{
           </div>
         )}
       </Menu>
-      <button
+      <button type="button"
         className="icon-btn xs"
         disabled={paged.page <= 1}
         onClick={() => paged.setPage(paged.page - 1)}
@@ -364,7 +381,7 @@ export const Pager: React.FC<{
       <span>
         <b>{paged.page}</b> / {paged.pages}
       </span>
-      <button
+      <button type="button"
         className="icon-btn xs"
         disabled={paged.page >= paged.pages}
         onClick={() => paged.setPage(paged.page + 1)}
@@ -384,7 +401,7 @@ export const CopyButton: React.FC<{ value: string; label: string; className?: st
   const [done, setDone] = useState(false);
   const { toast } = useUI();
   return (
-    <button
+    <button type="button"
       className={`icon-btn xs ${className}`}
       aria-label={label}
       title={done ? 'Copied' : label}
@@ -399,7 +416,7 @@ export const CopyButton: React.FC<{ value: string; label: string; className?: st
         }
       }}
     >
-      {done ? <Check size={13} color="var(--accent-txt)" /> : <Copy size={13} />}
+      {done ? <Check size={13} color="var(--go-txt)" /> : <Copy size={13} />}
     </button>
   );
 };
@@ -441,7 +458,7 @@ export const Picker: React.FC<{
     <Menu
       fixed
       trigger={(t) => (
-        <button
+        <button type="button"
           id={id}
           className={`picker${block ? ' block' : ''}`}
           aria-label={label}
@@ -452,7 +469,7 @@ export const Picker: React.FC<{
         >
           <span className="picker-v">
             {current ? current.label : value || placeholder || ''}
-            {current?.hint && <span className="dim"> · {current.hint}</span>}
+            {current?.hint && <span className="dim"> {current.hint}</span>}
           </span>
           <ChevronDown size={13} />
         </button>
@@ -492,7 +509,7 @@ const PickerList: React.FC<{
         return (
           <React.Fragment key={o.value}>
             {head && <div className="menu-head">{head}</div>}
-            <button
+            <button type="button"
               role="option"
               aria-selected={o.value === value}
               disabled={o.disabled}
@@ -532,6 +549,7 @@ export const Menu: React.FC<{
       setPlace({
         position: 'fixed',
         right: Math.max(8, vp.w - r.right),
+        minWidth: Math.min(r.width, vp.w - 16),
         left: 'auto',
         top: flip ? 'auto' : r.bottom + 6,
         bottom: flip ? vp.h - r.top + 6 : 'auto',
@@ -681,7 +699,7 @@ export const StatusBadge: React.FC<{ s: SessionRecord }> = ({ s }) => {
     );
   if (s.status === 'error')
     return (
-      <span className="badge error" title={s.lastResult?.reason}>
+      <span className="badge error" title={firstLine(s.lastResult?.reason)}>
         <CircleAlert size={11} />
         Error<span className="sr-only">: {s.lastResult?.reason || 'unknown'}</span>
       </span>

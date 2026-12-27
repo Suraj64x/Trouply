@@ -38,7 +38,7 @@ async function windowAction(ids: string[], action: WindowAction, toast: Toast, q
     } else if (all.length === 1) {
       toast('error', failed[0][1].error || 'Failed');
     } else {
-      toast('error', `${DONE[action]} ${all.length - failed.length} of ${all.length} · ${failed[0][0]}: ${failed[0][1].error}`);
+      toast('error', `${DONE[action]} ${all.length - failed.length} of ${all.length}. ${failed[0][0]}: ${failed[0][1].error}`);
     }
   } catch (e) {
     toast('error', errMsg(e));
@@ -120,7 +120,7 @@ export const ArrangeMenu: React.FC<{ live: SessionRecord[] }> = ({ live }) => {
             <LayoutGrid size={12} />
             <span>
               Tile
-              <span className="hint">overview — pages are clipped, not reflowed, because the engine pins each viewport to its fingerprint</span>
+              <span className="hint">Overview: pages are clipped, not reflowed, because the engine pins each viewport to its fingerprint</span>
             </span>
           </button>
           <hr />
@@ -393,7 +393,7 @@ const BroadcastDialog: React.FC<{ live: SessionRecord[]; onClose: () => void }> 
                     <div className="win-names" ref={namesRef} aria-hidden="true">
                       {live.map((s, i) => (
                         <div key={s.id} className={lines[i] ? undefined : 'win-missing'} title={s.id}>
-                          <Avatar s={s} size={14} />
+                          <Avatar s={s} size={18} />
                           <span>{s.id}</span>
                         </div>
                       ))}
@@ -411,8 +411,8 @@ const BroadcastDialog: React.FC<{ live: SessionRecord[]; onClose: () => void }> 
                   </div>
                   <span className="hint">
                     {targets.length} of {plural(ids.length, 'profile')} have a line
-                    {targets.length > 0 && targets.length < ids.length && ' · the rest are skipped'}
-                    {extra > 0 && ` · ${plural(extra, 'extra line')} ignored`}
+                    {targets.length > 0 && targets.length < ids.length && ', the rest are skipped'}
+                    {extra > 0 && `, ${plural(extra, 'extra line')} ignored`}
                   </span>
                 </div>
               )}
@@ -468,13 +468,13 @@ const BroadcastDialog: React.FC<{ live: SessionRecord[]; onClose: () => void }> 
                 {ACTIONS.find(([id]) => id === sent.action)?.[1]}
                 {sent.results ? (
                   <>
-                    {' · '}
+                    {': '}
                     <span className={okCount === sent.ids.length ? 'st-ok' : 'st-error'}>
                       {okCount} of {sent.ids.length} ok
                     </span>
                   </>
                 ) : (
-                  ' · sending…'
+                  ', sending…'
                 )}
               </div>
               <ul>
@@ -483,7 +483,7 @@ const BroadcastDialog: React.FC<{ live: SessionRecord[]; onClose: () => void }> 
                   const v = r?.ok ? okValue(sent.action, r.value) : '';
                   return (
                     <li key={id}>
-                      <Avatar s={byId.get(id) ?? { id }} size={16} />
+                      <Avatar s={byId.get(id) ?? { id }} size={20} />
                       <span className="name" title={id}>
                         {id}
                       </span>

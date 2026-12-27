@@ -14,6 +14,7 @@ class Orchestrator extends EventEmitter {
     this.live = new Map(); // id -> { id, handle, startedAt, url, headless, exitIp, country }
     this.queue = [];
     this.starting = new Set(); // ids between dequeue and a live handle
+    this.cancelled = new Set(); // the starting ids to close instead of going live: they were stopped
     // id -> the exit of a worker that reported closed but whose browser is still quitting: a
     // relaunch of that profile waits for it (the profile folder is locked until then).
     this.exiting = new Map();
@@ -218,7 +219,7 @@ class Orchestrator extends EventEmitter {
 
       // The engine's name for the log: records without `browser` run Stealth Firefox.
       const engineName = require("./browsers").nameOf(rec?.browser || "stealth-firefox");
-      await this.markResult(name, "running", `launching ${engineName}`);
+      this.markResult(name, "running", `launching ${engineName}`); // not awaited: the browser starts meanwhile
       const queued = this.queueOpts.get(name) || {};
       this.queueOpts.delete(name);
       const url = customUrl || (queued.url !== undefined ? queued.url : this.defaultUrl) || undefined;
@@ -228,9 +229,11 @@ class Orchestrator extends EventEmitter {
       let slot = 1;
       while (taken.has(slot)) slot++;
       this.slots.set(name, slot);
-      const handle = await openSession(name, { url, headless: queued.headless, prefs: queued.prefs, slot });
+      const cancelled = () => this.cancelled.has(name);
+      const handle = await openSession(name, { ...this.launchOpts?.(), url, headless: queued.headless, prefs: queued.prefs, slot, cancelled });
 
       this.watchHandle(handle, url);
+      if (cancelled()) return void (await handle.close());
       for (const note of handle.launchNotes || []) {
         if (note.event === "init_scripts") this.log("info", "SCRIPT", `Auto-run: ${note.count} script(s) injected`, name);
         else if (note.event === "cookies_imported")
@@ -248,6 +251,7 @@ class Orchestrator extends EventEmitter {
         slot: this.slots.get(name),
       };
       this.live.set(name, item);
+      this.starting.delete(name);
       this.emit("session:launched", {
         id: name,
         startedAt: item.startedAt,
@@ -271,15 +275,21 @@ class Orchestrator extends EventEmitter {
         `${engineName} opened (${this.live.size}/${this.threadLimit} live)`,
         name
       );
-      this.emit("pool:update", this.getStatus());
     } catch (err) {
-      const reason = err.message || String(err);
+      const reason = (err.message || String(err)).replace("could not discover the egress IP through the proxy: ", "");
       this.slots.delete(name);
-      this.log("error", "SESSION", `Failed to launch ${name}: ${reason}`, name);
-      await this.markResult(name, "error", reason);
-      this.emit("pool:update", this.getStatus());
+      if (this.cancelled.has(name)) {
+        this.log("info", "SESSION", `Stopped ${name} before it opened`, name);
+        await this.markResult(name, "success", "closed by user");
+      } else {
+        this.log("error", "SESSION", `Failed to launch ${name}: ${reason}`, name);
+        await this.markResult(name, "error", reason);
+      }
     } finally {
       this.starting.delete(name);
+      this.cancelled.delete(name);
+      this.emit("pool:update", this.getStatus());
+      this.fillPool(); // a failed launch leaves its place to the next in the queue
     }
   }
 
@@ -288,27 +298,21 @@ class Orchestrator extends EventEmitter {
     if (this.starting.has(id)) throw new Error(`${id} is still launching — try again in a moment`);
   }
 
+  /** Starts queued profiles until `threadLimit` are live or starting. */
   async fillPool() {
     if (this.stopping || this.filling) return;
     this.filling = true;
     try {
-      const jobs = [];
-      while (this.live.size + jobs.length < this.threadLimit && this.queue.length) {
+      while (!this.stopping && this.live.size + this.starting.size < this.threadLimit && this.queue.length) {
         const name = this.queue.shift();
         if (!name || this.live.has(name)) continue;
-        jobs.push(this.startOne(name));
-        if (this.live.size + jobs.length < this.threadLimit && this.queue.length) {
-          await new Promise((r) => setTimeout(r, 800));
-        }
+        this.startOne(name); // reports its own failure and calls back here when it is done
+        if (this.queue.length) await new Promise((r) => setTimeout(r, 800));
       }
-      this.emit("pool:update", this.getStatus());
-      await Promise.all(jobs);
     } finally {
       this.filling = false;
-      if (!this.stopping && this.live.size < this.threadLimit && this.queue.length) {
-        this.fillPool();
-      }
     }
+    this.emit("pool:update", this.getStatus());
   }
 
   async launch(names, opts = {}) {
@@ -404,7 +408,10 @@ class Orchestrator extends EventEmitter {
         this.emit("pool:update", this.getStatus());
         return true;
       }
-      return false;
+      if (!this.starting.has(id)) return false;
+      this.cancelled.add(id);
+      this.log("info", "BROWSER", `Stopping ${id} while it opens...`, id);
+      return true;
     }
     this.log("info", "BROWSER", `Closing browser window for ${id}...`, id);
     item.handle.closedByUser = true;
@@ -420,6 +427,7 @@ class Orchestrator extends EventEmitter {
     this.stopping = true;
     this.queue = [];
     this.queueOpts.clear();
+    for (const id of this.starting) this.cancelled.add(id);
     this.log("warn", "QUEUE", "Stopping all running browsers and clearing queue");
     const handles = [...this.live.values()];
     await Promise.all(

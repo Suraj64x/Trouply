@@ -4,11 +4,11 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { fork } = require("child_process");
-const { writeFileAtomic, readJsonSafe, withFileLock } = require("../src/fsutil");
+const { appDataDir, writeFileAtomic, readJsonSafe, withFileLock } = require("../src/fsutil");
 
 const results = [];
 const check = (name, ok, detail = "") => results.push({ name, ok: !!ok, detail });
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), "smp-fsutil-"));
+const dir = process.argv[2] === "writer" ? "" : fs.mkdtempSync(path.join(os.tmpdir(), "smp-fsutil-")); // a writer gets its file
 const file = path.join(dir, "store.json");
 
 // Child mode: hammer the file with atomic writes, or do locked read-modify-write increments.
@@ -81,6 +81,20 @@ const runWriters = (mode, n) =>
     const t0 = Date.now();
     await withFileLock(file, () => {});
     check("stale lock taken over quickly", Date.now() - t0 < 2000, `${Date.now() - t0} ms`);
+
+    // 6. The app's data folder: the old name's until the launcher has moved it, never a new empty one beside it.
+    const real = process.env.LOCALAPPDATA;
+    process.env.LOCALAPPDATA = dir;
+    const name = () => path.basename(appDataDir());
+    const seen = [name()];
+    fs.mkdirSync(path.join(dir, "SessionManagerPro"));
+    seen.push(name());
+    fs.renameSync(path.join(dir, "SessionManagerPro"), path.join(dir, "Trouply"));
+    seen.push(name());
+    fs.mkdirSync(path.join(dir, "SessionManagerPro"));
+    seen.push(name());
+    process.env.LOCALAPPDATA = real;
+    check("data folder: new, not moved yet, moved, both", seen.join() === "Trouply,SessionManagerPro,Trouply,Trouply", seen.join());
   } catch (e) {
     check("UNCAUGHT", false, e.stack);
   } finally {

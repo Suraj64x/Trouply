@@ -33,6 +33,9 @@ namespace TrouplyLauncher
         // A second launch sets this to ask the running copy to open its dashboard window.
         private const string SHOW_EVENT = "Local\\Trouply.Show";
 
+        [DllImport("user32.dll")]
+        private static extern bool IsZoomed(IntPtr hWnd);
+
         [DllImport("user32.dll")] private static extern bool SetProcessDpiAwarenessContext(IntPtr value);
         [DllImport("user32.dll")] private static extern bool AllowSetForegroundWindow(int processId);
         [DllImport("user32.dll")] private static extern IntPtr MonitorFromPoint(POINT pt, uint flags);
@@ -504,12 +507,14 @@ namespace TrouplyLauncher
 
         /// <summary>
         /// Closing while profiles run: keep them running in the tray, stop them and quit, or cancel.
-        /// Plain WinForms laid out by its font, so it follows the display scale.
+        /// Plain WinForms in the panel's look, laid out by its font so it follows the display scale.
         /// </summary>
         internal class CloseDialog : Form
         {
             private CloseChoice _choice = CloseChoice.Cancel;
             private readonly float _scale;
+            private readonly Color _ink = DashboardForm.LightTheme ? Color.FromArgb(0x1B, 0x1C, 0x1F) : Color.FromArgb(0xEC, 0xED, 0xEF);
+            private readonly Color _soft = DashboardForm.LightTheme ? Color.FromArgb(0x49, 0x4C, 0x54) : Color.FromArgb(0xB4, 0xB7, 0xBE);
 
             /// <param name="owner">The dashboard window, if it is showing; else the dialog centres on screen.</param>
             /// <param name="running">Profiles running or queued; -1 when unknown.</param>
@@ -542,7 +547,7 @@ namespace TrouplyLauncher
                     : "Each profile's cookies are saved first.";
 
                 Text = "Trouply";
-                Font = new Font("Segoe UI", 9f);
+                Font = new Font("Bahnschrift", 10.5f);
                 AutoScaleMode = AutoScaleMode.None;
                 FormBorderStyle = FormBorderStyle.FixedDialog;
                 MaximizeBox = false;
@@ -552,7 +557,7 @@ namespace TrouplyLauncher
                 StartPosition = FormStartPosition.CenterParent;
                 AutoSize = true;
                 AutoSizeMode = AutoSizeMode.GrowAndShrink;
-                BackColor = Color.White;
+                BackColor = DashboardForm.LightTheme ? Color.White : Color.FromArgb(0x2B, 0x2D, 0x33);
 
                 TableLayoutPanel content = new TableLayoutPanel
                 {
@@ -572,10 +577,10 @@ namespace TrouplyLauncher
                 };
                 content.Controls.Add(icon, 0, 0);
                 content.SetRowSpan(icon, 3);
-                content.Controls.Add(TextLabel(heading, new Font("Segoe UI Semibold", 11.5f), Color.FromArgb(0x16, 0x18, 0x1d), Px(6)), 1, 0);
-                content.Controls.Add(TextLabel(message, Font, Color.FromArgb(0x3d, 0x41, 0x4b), offerTray ? Px(10) : 0), 1, 1);
+                content.Controls.Add(TextLabel(heading, new Font("Bahnschrift SemiBold Condensed", 18f), _ink, Px(6)), 1, 0);
+                content.Controls.Add(TextLabel(message, Font, _soft, offerTray ? Px(10) : 0), 1, 1);
                 if (offerTray)
-                    content.Controls.Add(TextLabel("To change what closing does: Settings \u2192 App.", Font, Color.FromArgb(0x7c, 0x80, 0x8a), 0), 1, 2);
+                    content.Controls.Add(TextLabel("To change what closing does: Settings \u2192 App.", Font, _soft, 0), 1, 2);
 
                 FlowLayoutPanel footer = new FlowLayoutPanel
                 {
@@ -584,8 +589,7 @@ namespace TrouplyLauncher
                     FlowDirection = FlowDirection.RightToLeft,
                     WrapContents = false,
                     Dock = DockStyle.Fill,
-                    BackColor = Color.FromArgb(0xf1, 0xf2, 0xf5),
-                    Padding = new Padding(Px(14), Px(12), Px(14), Px(12)),
+                    Padding = new Padding(Px(14), Px(2), Px(18), Px(18)),
                     Margin = Padding.Empty,
                 };
                 Button cancel = ChoiceButton("Cancel", CloseChoice.Cancel);
@@ -599,6 +603,9 @@ namespace TrouplyLauncher
                     primary = ChoiceButton("Keep running in tray", CloseChoice.Tray);
                     footer.Controls.Add(primary);
                 }
+                primary.BackColor = Color.FromArgb(0xFF, 0x5B, 0x4A);
+                primary.ForeColor = Color.FromArgb(0x1B, 0x1C, 0x1F);
+                primary.FlatAppearance.MouseOverBackColor = Color.FromArgb(0xFF, 0x74, 0x66);
                 AcceptButton = primary;
                 CancelButton = cancel;
 
@@ -611,6 +618,12 @@ namespace TrouplyLauncher
             }
 
             private int Px(int v) { return (int)Math.Round(v * _scale); }
+
+            protected override void OnHandleCreated(EventArgs e)
+            {
+                base.OnHandleCreated(e);
+                DashboardForm.ColourFrame(this);
+            }
 
             private Label TextLabel(string text, Font font, Color color, int below)
             {
@@ -632,11 +645,16 @@ namespace TrouplyLauncher
                     Text = text,
                     AutoSize = true,
                     AutoSizeMode = AutoSizeMode.GrowOnly,
-                    MinimumSize = new Size(Px(92), Px(30)),
+                    MinimumSize = new Size(Px(92), Px(36)),
                     Padding = new Padding(Px(10), 0, Px(10), 0),
                     Margin = new Padding(Px(8), 0, 0, 0),
-                    UseVisualStyleBackColor = true,
+                    FlatStyle = FlatStyle.Flat,
+                    Font = new Font("Bahnschrift SemiBold", 10.5f),
+                    ForeColor = _ink,
+                    BackColor = DashboardForm.LightTheme ? Color.FromArgb(0xE6, 0xE7, 0xEA) : Color.FromArgb(0x3C, 0x3E, 0x45),
                 };
+                b.FlatAppearance.BorderSize = 0;
+                b.FlatAppearance.MouseOverBackColor = DashboardForm.LightTheme ? Color.FromArgb(0xD9, 0xDB, 0xDF) : Color.FromArgb(0x4A, 0x4C, 0x54);
                 b.Click += (s, e) =>
                 {
                     _choice = choice;
@@ -653,23 +671,24 @@ namespace TrouplyLauncher
         public class DashboardForm : Form
         {
             private const int WM_DPICHANGED = 0x02E0;
-            internal static readonly Color Dark = Color.FromArgb(0x11, 0x12, 0x16);   // the panel's --bg
-            internal static readonly Color Light = Color.FromArgb(0xFB, 0xFB, 0xFC);  // its light theme
+            internal static readonly Color Dark = Color.FromArgb(0x13, 0x14, 0x17);   // the panel's --wing: its sidebar and this frame are one shape
+            internal static readonly Color Light = Color.FromArgb(0xD9, 0xDB, 0xDF);  // its light theme
             /// <summary>Reports the panel's theme (what "system" resolved to) as it changes.</summary>
             private const string ThemeWatch =
-                "(function () { var send = function () { try { window.chrome.webview.postMessage(" +
-                "'theme:' + (document.documentElement.getAttribute('data-theme') || 'dark')); } catch (e) {} };" +
-                " new MutationObserver(send).observe(document.documentElement," +
-                " { attributes: true, attributeFilter: ['data-theme'] });" +
-                " document.addEventListener('DOMContentLoaded', send); send(); })();";
+                // On the document: this runs before there is an <html> element to watch.
+                "new MutationObserver(function () { window.chrome.webview.postMessage(" +
+                "'theme:' + document.documentElement.getAttribute('data-theme')); })" +
+                ".observe(document, { subtree: true, attributes: true, attributeFilter: ['data-theme'] });";
             private readonly WebView2 _web;
             private readonly string _placementFile;
             private readonly Func<bool> _onCloseRequested;
             private readonly Action<Exception> _onFailed;
             private readonly bool _devTools = Environment.GetEnvironmentVariable("SMP_DEVTOOLS") == "1";
             private bool _maximized;
+            private bool _placedByWindows;
             private bool _exiting;
-            private bool _lightTheme;
+            /// <summary>The panel's theme, as it last reported it.</summary>
+            internal static bool LightTheme;
             private readonly TitleBar _bar;
 
             /// <param name="onCloseRequested">The user or the page asks to close the window: true hides it, false keeps it open.</param>
@@ -766,36 +785,42 @@ namespace TrouplyLauncher
             /// </summary>
             internal void ApplyTitleTheme(bool light)
             {
-                _lightTheme = light;
+                LightTheme = light;
                 BackColor = light ? Light : Dark;
                 if (_bar != null) _bar.ApplyTheme(light);
                 if (_web != null)
                 {
                     try { _web.DefaultBackgroundColor = BackColor; } catch { }
                 }
-                if (!IsHandleCreated) return;
-                int dark = light ? 0 : 1;
-                // 20 = DWMWA_USE_IMMERSIVE_DARK_MODE on Windows 10 2004+; 19 on the builds before it.
-                SetDwm(20, dark);
-                SetDwm(19, dark);
-                // Windows 11 only: the exact colours, so the bar matches the panel and not the
-                // shell's own dark grey. COLORREF is 0x00BBGGRR.
-                SetDwm(35, light ? 0x00FCFBFB : 0x00161211); // DWMWA_CAPTION_COLOR
-                SetDwm(36, light ? 0x001C1817 : 0x00F1ECEC); // DWMWA_TEXT_COLOR
-                SetDwm(34, light ? 0x00EAE6E6 : 0x001F1E1B); // DWMWA_BORDER_COLOR
+                if (IsHandleCreated) ColourFrame(this);
             }
 
-            /// <summary>Best effort: an attribute this Windows build does not know is not an error here.</summary>
-            private void SetDwm(int attribute, int value)
+            /// <summary>
+            /// Windows' own caption and border in the form's colours. Best effort: an attribute this
+            /// Windows build does not know is not an error.
+            /// </summary>
+            internal static void ColourFrame(Form form)
             {
-                try { DwmSetWindowAttribute(Handle, attribute, ref value, sizeof(int)); }
+                int dark = LightTheme ? 0 : 1;
+                // 20 = DWMWA_USE_IMMERSIVE_DARK_MODE on Windows 10 2004+; 19 on the builds before it.
+                SetDwm(form, 20, dark);
+                SetDwm(form, 19, dark);
+                // Windows 11 only: the exact colours, not the shell's own dark grey.
+                SetDwm(form, 35, ColorTranslator.ToWin32(form.BackColor)); // DWMWA_CAPTION_COLOR
+                SetDwm(form, 36, LightTheme ? 0x001F1C1B : 0x00EFEDEC); // DWMWA_TEXT_COLOR
+                SetDwm(form, 34, LightTheme ? 0x00CCC7C4 : 0x00332D2B); // DWMWA_BORDER_COLOR
+            }
+
+            private static void SetDwm(Form form, int attribute, int value)
+            {
+                try { DwmSetWindowAttribute(form.Handle, attribute, ref value, sizeof(int)); }
                 catch { }
             }
 
             protected override void OnHandleCreated(EventArgs e)
             {
                 base.OnHandleCreated(e);
-                ApplyTitleTheme(_lightTheme);
+                ApplyTitleTheme(LightTheme);
             }
 
             private void OnKey(object sender, KeyEventArgs e)
@@ -859,37 +884,51 @@ namespace TrouplyLauncher
                 }
             }
 
+            /// <summary>
+            /// While Windows restores the window WinForms sets its size once more and adds the
+            /// caption we took away: the window grew by 38 px each time. Windows' own size stays.
+            /// </summary>
+            protected override void SetBoundsCore(int x, int y, int width, int height, BoundsSpecified specified)
+            {
+                if (!_placedByWindows) base.SetBoundsCore(x, y, width, height, specified);
+            }
+
+            /// <summary>The HT* code of the window edge at a WM_NCHITTEST point, or 0.</summary>
+            internal int EdgeAt(IntPtr lParam)
+            {
+                if (WindowState == FormWindowState.Maximized) return 0;
+                Point pt = PointToClient(new Point((short)((long)lParam & 0xFFFF), (short)(((long)lParam >> 16) & 0xFFFF)));
+                int g = FrameSize, corner = 2 * g; // a corner is easier to hit than its few pixels
+                bool top = pt.Y < g, bottom = pt.Y >= ClientSize.Height, left = pt.X < 0, right = pt.X >= ClientSize.Width;
+                if (!(top || bottom || left || right)) return 0;
+                if (top || bottom) { left = pt.X < corner; right = pt.X >= ClientSize.Width - corner; }
+                else { top = pt.Y < corner; bottom = pt.Y >= ClientSize.Height - corner; }
+                return top && left ? 13 : top && right ? 14 : bottom && left ? 16 : bottom && right ? 17 :
+                    left ? 10 : right ? 11 : top ? 12 : 15;
+            }
+
             protected override void WndProc(ref Message m)
             {
                 const int WM_NCCALCSIZE = 0x0083, WM_NCHITTEST = 0x0084;
-                // Give the caption's space back to the client area, keeping the resize frame. A
-                // maximized window sits `FrameSize` outside the monitor, so its own frame is
-                // trimmed instead, or the top of the page would be under the screen edge.
+                // Give the caption's space to the client area but keep the (invisible) resize frame at
+                // the sides and the bottom: the page covers the whole client area and would swallow the
+                // mouse there. At the top TitleBar lets the edge through. A maximized window sits
+                // `FrameSize` outside the monitor at the top too.
                 if (m.Msg == WM_NCCALCSIZE && m.WParam != IntPtr.Zero)
                 {
                     NCCALCSIZE_PARAMS p = (NCCALCSIZE_PARAMS)Marshal.PtrToStructure(m.LParam, typeof(NCCALCSIZE_PARAMS));
-                    if (WindowState == FormWindowState.Maximized)
-                    {
-                        int f = FrameSize;
-                        p.rgrc0.Left += f;
-                        p.rgrc0.Top += f;
-                        p.rgrc0.Right -= f;
-                        p.rgrc0.Bottom -= f;
-                    }
+                    int f = FrameSize;
+                    p.rgrc0.Left += f;
+                    p.rgrc0.Right -= f;
+                    p.rgrc0.Bottom -= f;
+                    if (IsZoomed(Handle)) p.rgrc0.Top += f; // WindowState still says Normal here
                     Marshal.StructureToPtr(p, m.LParam, false);
                     m.Result = IntPtr.Zero;
                     return;
                 }
-                // Windows no longer knows where the edges are: say so, so resizing still works.
-                if (m.Msg == WM_NCHITTEST && WindowState != FormWindowState.Maximized)
+                if (m.Msg == WM_NCHITTEST)
                 {
-                    Point pt = PointToClient(new Point((short)((long)m.LParam & 0xFFFF), (short)(((long)m.LParam >> 16) & 0xFFFF)));
-                    int g = Math.Max(4, FrameSize); // grab band, generous enough to hit with a mouse
-                    bool left = pt.X <= g, right = pt.X >= ClientSize.Width - g;
-                    bool top = pt.Y <= g, bottom = pt.Y >= ClientSize.Height - g;
-                    int hit =
-                        top && left ? 13 : top && right ? 14 : bottom && left ? 16 : bottom && right ? 17 :
-                        left ? 10 : right ? 11 : top ? 12 : bottom ? 15 : 0;
+                    int hit = EdgeAt(m.LParam);
                     if (hit != 0)
                     {
                         m.Result = (IntPtr)hit;
@@ -909,7 +948,10 @@ namespace TrouplyLauncher
                     m.Result = IntPtr.Zero;
                     return;
                 }
+                bool outer = _placedByWindows; // messages nest
+                if (m.Msg == 0x0047 /* WM_WINDOWPOSCHANGED */) _placedByWindows = true;
                 base.WndProc(ref m);
+                _placedByWindows = outer;
             }
 
             private void SavePlacement()
@@ -931,22 +973,20 @@ namespace TrouplyLauncher
         }
 
         /// <summary>
-        /// The window's caption, drawn by us: the app icon and name on the left, minimise,
-        /// maximise and close on the right, in the panel's own colours. Dragging, double-click to
+        /// The window's caption, drawn by us: minimise, maximise and close on the right, in the
+        /// colour of the sidebar below it. Dragging, double-click to
         /// maximise and the system menu behave as Windows' own caption does.
         /// </summary>
         internal class TitleBar : Control
         {
             private const int WM_NCLBUTTONDOWN = 0x00A1, HTCAPTION = 2;
             private readonly DashboardForm _form;
-            private readonly Icon _icon;
             private int _hot = -1; // the button under the pointer: 0 minimise, 1 maximise, 2 close
             private bool _light;
 
             internal TitleBar(DashboardForm form)
             {
                 _form = form;
-                _icon = AppIcon(new Size(16, 16));
                 Height = form.BarHeight;
                 DoubleBuffered = true;
                 SetStyle(ControlStyles.ResizeRedraw | ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint, true);
@@ -959,8 +999,18 @@ namespace TrouplyLauncher
                 Invalidate();
             }
 
-            private Color Ink { get { return _light ? Color.FromArgb(0x17, 0x18, 0x1C) : Color.FromArgb(0xEC, 0xEC, 0xF1); } }
-            private Color Line { get { return _light ? Color.FromArgb(0xE8, 0xE8, 0xEC) : Color.FromArgb(0x24, 0x25, 0x2A); } }
+            protected override void WndProc(ref Message m)
+            {
+                // The window's top edge lies on this bar: pass it on, so the form can say "resize".
+                if (m.Msg == 0x0084 /* WM_NCHITTEST */ && _form.EdgeAt(m.LParam) != 0)
+                {
+                    m.Result = (IntPtr)(-1); // HTTRANSPARENT
+                    return;
+                }
+                base.WndProc(ref m);
+            }
+
+            private Color Ink { get { return _light ? Color.FromArgb(0x1B, 0x1C, 0x1F) : Color.FromArgb(0xEC, 0xED, 0xEF); } }
             private int ButtonWidth { get { return (int)Math.Round(46 * DeviceDpi / 96.0); } }
 
             /// <summary>The three caption buttons, right to left: close, maximise, minimise.</summary>
@@ -1026,22 +1076,13 @@ namespace TrouplyLauncher
                 Graphics g = e.Graphics;
                 g.Clear(BackColor);
                 g.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-                int pad = (int)Math.Round(14 * DeviceDpi / 96.0);
-                int size = (int)Math.Round(16 * DeviceDpi / 96.0);
-                g.DrawIcon(_icon, new Rectangle(pad, (Height - size) / 2, size, size));
-                using (var f = new Font("Segoe UI", 12f * DeviceDpi / 96f, FontStyle.Regular, GraphicsUnit.Pixel))
-                using (var ink = new SolidBrush(Ink))
-                {
-                    var box = new RectangleF(pad + size + pad / 2f, 0, Width - ButtonWidth * 3f, Height);
-                    var fmt = new StringFormat { LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
-                    g.DrawString(_form.Text, f, ink, box, fmt);
-                }
+                // No name or icon here: the sidebar right below starts with the logo.
                 for (int i = 0; i < 3; i++)
                 {
                     Rectangle r = ButtonRect(i);
                     if (_hot == i)
                     {
-                        Color hot = i == 2 ? Color.FromArgb(0xC4, 0x2B, 0x1C) : _light ? Color.FromArgb(0xE6, 0xE6, 0xEA) : Color.FromArgb(0x2A, 0x2B, 0x31);
+                        Color hot = i == 2 ? Color.FromArgb(0xC4, 0x2B, 0x1C) : _light ? Color.FromArgb(0xC6, 0xC9, 0xCF) : Color.FromArgb(0x2B, 0x2D, 0x33);
                         using (var b = new SolidBrush(hot)) g.FillRectangle(b, r);
                     }
                     Color ink = _hot == 2 && i == 2 ? Color.White : Ink;
@@ -1067,7 +1108,6 @@ namespace TrouplyLauncher
                         }
                     }
                 }
-                using (var pen = new Pen(Line)) g.DrawLine(pen, 0, Height - 1, Width, Height - 1);
             }
         }
 

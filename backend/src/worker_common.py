@@ -1,7 +1,7 @@
 """
-Helpers shared by the browser workers (browser_worker.py, chromium_worker.py,
-firefox_manual.py): the JSON-lines stdout protocol, stderr logging, the stdin reader, the
-proxy from SMP_PROXY, the Win32 window control and the per-profile taskbar button. See ENGINE.md.
+Helpers shared by the browser workers (browser_worker.py, chromium_worker.py):
+the JSON-lines stdout protocol, stderr logging, the stdin reader, the
+proxy from SMP_PROXY and its exit's geo, the Win32 window control and the per-profile taskbar button. See ENGINE.md.
 """
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ import sys
 import threading
 import time
 import uuid
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
 # Force UTF-8 and unbuffered standard streams
 if sys.platform == "win32":
@@ -81,6 +81,65 @@ def read_proxy() -> Optional[Dict[str, Any]]:
     except Exception as e:
         log_err(f"Failed to parse proxy: {e}")
         return None
+
+
+def proxy_url(p: Dict[str, Any], with_auth: bool = True) -> str:
+    from urllib.parse import quote
+
+    scheme = "socks5h" if p["scheme"].startswith("socks") else p["scheme"]
+    auth = f"{quote(p['username'], safe='')}:{quote(p['password'], safe='')}@" if with_auth and p["username"] else ""
+    return f"{scheme}://{auth}{p['host']}:{p['port']}"
+
+
+def resolve_geo(proxy: Dict[str, Any]) -> Dict[str, Any]:
+    """The proxy's EXIT IP geo, in one request through the proxy (what server.js testProxy does)."""
+    import requests
+
+    s = requests.Session()
+    s.trust_env = False  # only this proxy, never the machine's
+    url = proxy_url(proxy)
+    try:
+        r = s.get("http://ip-api.com/json?fields=status,message,query,countryCode,timezone,lat,lon",
+                  proxies={"http": url, "https": url}, timeout=(6, 8))
+    except requests.exceptions.ProxyError as e:
+        raise RuntimeError(f"the proxy {proxy['host']}:{proxy['port']} did not answer ({str(e)[:160]})")
+    except requests.RequestException as e:
+        raise RuntimeError(f"could not reach the geo service through the proxy ({str(e)[:160]})")
+    if r.status_code == 407:
+        raise RuntimeError("the proxy rejected the credentials")
+    try:
+        g = r.json()
+    except ValueError:
+        g = {}
+    if g.get("status") != "success" or not g.get("timezone"):
+        raise RuntimeError(f"the geo service could not place the proxy's exit IP ({g.get('message') or r.status_code})")
+    try:
+        from invisible_core._geo import _COUNTRY_LOCALE  # the engine's own country -> locale table
+    except Exception:
+        _COUNTRY_LOCALE = {}
+    cc = str(g.get("countryCode") or "").upper()
+    return {"exitIp": g.get("query"), "country": cc or None, "timezone": g["timezone"],
+            "lat": g.get("lat"), "lon": g.get("lon"), "locale": _COUNTRY_LOCALE.get(cc, "en-US")}
+
+
+def known_geo(raw: Optional[str]) -> Optional[Dict[str, Any]]:
+    """The exit geo the panel already looked up (worker_runner.js exitGeo), in resolve_geo's shape."""
+    try:
+        g = json.loads(raw) if raw else None
+        if not (g and g.get("ip") and g.get("timezone")):
+            return None
+        from invisible_core._geo import _COUNTRY_LOCALE
+        cc = str(g.get("country") or "").upper()
+        return {"exitIp": g["ip"], "country": cc or None, "timezone": g["timezone"],
+                "lat": g.get("lat"), "lon": g.get("lon"), "locale": _COUNTRY_LOCALE.get(cc, "en-US")}
+    except Exception as e:
+        log_err(f"known geo ignored: {e}")
+        return None
+
+
+def languages_for(locale: str) -> List[str]:
+    lang = locale.split("-")[0]
+    return [locale, lang] if lang == "en" else [locale, lang, "en-US", "en"]
 
 
 class WinCtl:
@@ -201,6 +260,56 @@ class WinCtl:
         out["minimized"] = bool(u.IsIconic(hwnd))
         out["bounds"] = self.bounds(hwnd)
         return out
+
+
+def real_screen():
+    """This PC's main screen as a page sees it: ({width, height, availWidth, availHeight}, scale)."""
+    import ctypes
+    from ctypes import wintypes
+
+    u, g = ctypes.WinDLL("user32"), ctypes.WinDLL("gdi32")
+    u.SetThreadDpiAwarenessContext.restype, u.SetThreadDpiAwarenessContext.argtypes = ctypes.c_void_p, [ctypes.c_void_p]
+    u.GetDC.restype, u.GetDC.argtypes = wintypes.HDC, [wintypes.HWND]
+    u.ReleaseDC.argtypes = [wintypes.HWND, wintypes.HDC]
+    g.GetDeviceCaps.argtypes = [wintypes.HDC, ctypes.c_int]
+    old = u.SetThreadDpiAwarenessContext(-1)  # DPI unaware: Windows then answers in scaled pixels, like Chrome
+    try:
+        area = wintypes.RECT()
+        u.SystemParametersInfoW(0x30, 0, ctypes.byref(area), 0)  # SPI_GETWORKAREA
+        dc = u.GetDC(None)
+        width, height, physical = (g.GetDeviceCaps(dc, i) for i in (8, 10, 118))  # HORZRES, VERTRES, DESKTOPHORZRES
+        u.ReleaseDC(None, dc)
+    finally:
+        u.SetThreadDpiAwarenessContext(old)
+    return {"width": width, "height": height, "availWidth": area.right - area.left, "availHeight": area.bottom - area.top}, physical / width
+
+
+def process_tree(pid: int) -> list:
+    """A browser and all its processes. Asked before it quits: afterwards nobody knows whose they were."""
+    import psutil
+    try:
+        p = psutil.Process(pid)
+        return [p, *p.children(recursive=True)]
+    except psutil.Error:
+        return []
+
+
+def still_running(procs: list, seconds: float) -> list:
+    """Those of `procs` that are still there after `seconds`."""
+    import psutil
+    return psutil.wait_procs(procs, timeout=seconds)[1]
+
+
+def end_processes(procs: list, grace: float):
+    """Lets `procs` quit for `grace` seconds, ends the rest, and returns once they are gone."""
+    import psutil
+    left = still_running(procs, grace)
+    for p in left:
+        try:
+            p.kill()
+        except psutil.Error:
+            pass
+    still_running(left, 3)
 
 
 def kill_with_worker(pid: int):

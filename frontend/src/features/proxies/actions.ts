@@ -21,7 +21,7 @@ export function useProxyActions() {
       try {
         const s = await api.check(ids);
         // One row speaks for itself; a batch gets a summary.
-        if (ids.length > 1) toast(s.failed ? 'info' : 'success', `Checked ${s.checked}: ${s.ok} ok · ${s.failed} failed`);
+        if (ids.length > 1) toast(s.failed ? 'info' : 'success', `Checked ${s.checked}: ${s.ok} ok, ${s.failed} failed`);
       } catch (err: any) {
         toast('error', err.message);
       } finally {
@@ -71,21 +71,24 @@ export function useProxyActions() {
       const one = list.length === 1;
       const ok = await confirm({
         title: one ? `Delete ${labelOf(list[0])}?` : `Delete ${list.length} proxies?`,
-        body: bound.length
+        body: `${bound.length
           ? one
             ? `${bound[0].assignedTo} uses it and keeps its own copy. Only the library entry is removed.`
             : bound.length === 1
               ? `${bound[0].assignedTo} uses one of them and keeps its own copy. Only the library entries are removed.`
               : `${bound.length} are in use. Those profiles keep their own copies; only the library entries are removed.`
-          : `${one ? 'It is' : 'They are'} removed from the library.`,
+          : `${one ? 'It is' : 'They are'} removed from the library.`} This can’t be undone.`,
         confirmLabel: 'Delete',
         danger: true,
       });
       if (!ok) return false;
-      const results = await Promise.allSettled(list.map((p) => api.remove(p.id, p.isAssigned)));
-      const failed = results.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
-      if (failed.length) toast('error', `${failed.length} not deleted: ${failed[0].reason?.message || failed[0].reason}`);
-      else toast('success', `Deleted ${plural(list.length, 'proxy', 'proxies')}`);
+      try {
+        const { deleted } = await api.remove(list.map((p) => p.id));
+        toast('success', `Deleted ${plural(deleted, 'proxy', 'proxies')}`);
+      } catch (err: any) {
+        toast('error', err.message);
+        return false;
+      }
       await reload();
       void refresh.resources();
       return true;

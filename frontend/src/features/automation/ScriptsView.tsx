@@ -265,8 +265,8 @@ export const ScriptsView: React.FC<{
                   {s.builtin ? <Flame size={14} /> : s.mode === 'page' ? <FileCode2 size={14} /> : <MousePointerClick size={14} />}
                   <span className="grow">{s.name}</span>
                   {s.autoRun && (
-                    <span className="auto-dot" title="Auto-runs on launch">
-                      <span className="sr-only">, auto-runs on launch</span>
+                    <span className="auto-dot" title="Runs on every page from the start">
+                      <span className="sr-only">, runs on every page from the start</span>
                     </span>
                   )}
                   {s.builtin ? (
@@ -343,7 +343,7 @@ export const ScriptsView: React.FC<{
                         checked={draft.autoRun}
                         onChange={(e) => setDraft({ ...draft, autoRun: e.target.checked })}
                       />
-                      Auto-run on every page at launch
+                      Run it on every page from the start
                     </label>
                     {draft.autoRun && (
                       <>
@@ -415,7 +415,7 @@ export const ScriptsView: React.FC<{
                     : `Runs on ${targetIds.length} profile${targetIds.length > 1 ? 's' : ''}.`
                   : target === 'selected'
                     ? 'Select running profiles on the Profiles tab.'
-                    : 'Launch profiles to run scripts in them.'}
+                    : 'Start profiles to run scripts in them.'}
               </span>
               <span className="grow" />
               {running && run && (
@@ -454,7 +454,7 @@ export const Results: React.FC<{ run: ScriptRun }> = ({ run }) => {
     <div className="results" aria-live="polite">
       <div className="result head">
         <span className="dim">
-          {run.scriptName} · {done}/{entries.length} done
+          {run.scriptName}, {done}/{entries.length} done
         </span>
         <span className="dim">{new Date(run.startedAt).toLocaleTimeString([], { hour12: false })}</span>
       </div>
@@ -463,7 +463,7 @@ export const Results: React.FC<{ run: ScriptRun }> = ({ run }) => {
           <span role="img" aria-label={r.state}>
             {STATE_ICON[r.state]}
           </span>
-          <span className="name" style={{ fontSize: 12 }} title={id}>
+          <span className="name" title={id}>
             {id}
           </span>
           <div style={{ minWidth: 0 }}>

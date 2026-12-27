@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Check, CircleAlert, CircleCheck, Clock, Code2, Earth, Fingerprint, PlayCircle, Plus, Square, Users } from 'lucide-react';
+import { Check, CircleAlert, CircleCheck, Code2, Earth, Plus, Square } from 'lucide-react';
 import type { Contributions } from '../../contributions';
 import { renderSlot } from '../../contributions';
 import { useApp, useEvent } from '../../app-context';
 import type { LogEntry, PoolStatus, SessionRecord } from '../../types';
-import { Avatar, Empty, Toolbar, ago, useElapsed } from '../../ui';
+import { Avatar, Empty, ago, firstLine, useElapsed } from '../../ui';
 import { FaceHuddle } from '../../faces';
 import { homeApi } from './api';
 import type { HomeRun, HomeSummary } from './types';
@@ -17,6 +17,9 @@ const fmtMs = (ms: number | null) => {
   return `${Math.floor(ms / 60_000)}:${String(Math.round((ms % 60_000) / 1000)).padStart(2, '0')}`;
 };
 const clock = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+
+/** Masks in the big line before it says "+3". */
+const CAST = 6;
 
 // Home overview: what is running, what broke, what is next.
 export const HomeView: React.FC<{ active: boolean }> = ({ active }) => {
@@ -81,23 +84,36 @@ export const HomeView: React.FC<{ active: boolean }> = ({ active }) => {
 
   return (
     <>
-      <Toolbar title="Home">
-        <button className="btn" onClick={() => setTab('proxies')}>
-          <Earth size={13} /> Add proxies
-        </button>
-        <button className="btn" onClick={() => setTab('automation')}>
-          <Code2 size={13} /> New script
-        </button>
-        <button className="btn primary" onClick={openNew}>
-          <Plus size={14} /> New profile
-        </button>
-      </Toolbar>
+      <header className="hero">
+        {/* Blank until both answers are in, so the big line never says one thing and then another. */}
+        <h1>
+          <span className="sr-only">Home: </span>
+          {live.length ? `${live.length} running` : !pool || !summary ? '\u00a0' : summary.profiles.total ? 'Nothing running' : 'No profiles yet'}
+        </h1>
+        <div className="hero-cast" aria-hidden="true">
+          {live.slice(0, CAST).map((l) => (
+            <Avatar key={l.id} s={{ id: l.id, color: byId.get(l.id)?.color, status: 'live' }} size={62} />
+          ))}
+          {live.length > CAST && <b>+{live.length - CAST}</b>}
+        </div>
+        <div className="hero-actions">
+          <button className="btn" onClick={() => setTab('proxies')}>
+            <Earth size={15} /> Add proxies
+          </button>
+          <button className="btn" onClick={() => setTab('automation')}>
+            <Code2 size={15} /> New script
+          </button>
+          <button className="btn primary" onClick={openNew}>
+            <Plus size={16} /> New profile
+          </button>
+        </div>
+      </header>
 
       <div className="view home">
         {error && (
           <div className="alert" role="alert">
             <CircleAlert size={14} />
-            <span className="grow">Could not load the overview — {error}</span>
+            <span className="grow">Could not load the overview: {error}</span>
             <button className="btn xs" onClick={load}>
               Retry
             </button>
@@ -114,39 +130,25 @@ export const HomeView: React.FC<{ active: boolean }> = ({ active }) => {
           <Setup s={summary} />
         ) : (
           <>
-            <Tiles s={summary} limit={pool?.threadLimit} />
+            <Facts s={summary} limit={pool?.threadLimit} />
             <div className="home-grid">
-              <Card
-                title="Running now"
-                count={live.length}
-                wide
-                actions={
-                  live.length > 0 && (
+              {live.length > 0 && (
+                <Card
+                  title="Running now"
+                  wide
+                  actions={
                     <button className="btn xs danger" onClick={stopAll}>
                       <Square size={10} /> Stop all
                     </button>
-                  )
-                }
-              >
-                {live.length === 0 ? (
-                  <Empty
-                    icon={<FaceHuddle mood="calm" />}
-                    text="Nothing running"
-                    hint="Launch profiles from the Profiles section."
-                    action={
-                      <button className="btn xs" onClick={() => setTab('profiles')}>
-                        Open Profiles
-                      </button>
-                    }
-                  />
-                ) : (
+                  }
+                >
                   <div className="home-list">
                     {live.map((l) => (
                       <LiveRow key={l.id} live={l} session={byId.get(l.id)} />
                     ))}
                   </div>
-                )}
-              </Card>
+                </Card>
+              )}
 
               <Card title="Recent runs" count={summary.recentRuns.length}>
                 {summary.recentRuns.length === 0 ? (
@@ -195,7 +197,7 @@ const Card: React.FC<{
     <header className="home-head">
       <h2>
         {title}
-        {count !== undefined && count > 0 && <span className="badge">{count}</span>}
+        {count !== undefined && count > 0 && <span className="n">{count}</span>}
       </h2>
       <span className="grow" />
       {actions}
@@ -204,73 +206,54 @@ const Card: React.FC<{
   </section>
 );
 
-// `kind` gives the tile its colour; `alert` overrides it when that stat needs attention.
-const Tile: React.FC<{
-  label: string;
-  value: number;
-  of?: number;
-  sub?: React.ReactNode;
-  kind: 'profiles' | 'running' | 'queued' | 'errors' | 'proxies' | 'fpts';
-  icon: React.ReactNode;
-  alert?: 'warn' | 'danger';
-  onClick: () => void;
-}> = ({ label, value, of, sub, kind, icon, alert, onClick }) => (
-  <button
-    className={`tile t-${kind}${alert ? (alert === 'warn' ? ' alert-warn' : ' alert') : ''}`}
-    data-zero={value === 0}
-    onClick={onClick}
-  >
-    <span className="k">
-      <span className="i" aria-hidden="true">
-        {icon}
-      </span>
-      {label}
-    </span>
+/** One number said in words ("80 proxies"), with its detail below. A zero steps back; `tone` flags trouble. */
+const Fact: React.FC<{ n: number; word: string; sub?: React.ReactNode; tone?: 'warn' | 'danger'; onClick: () => void }> = ({
+  n,
+  word,
+  sub,
+  tone,
+  onClick,
+}) => (
+  <button className="fact" data-zero={n === 0} data-tone={tone} onClick={onClick}>
     <span className="v">
-      {value}
-      {of !== undefined && <small>/{of}</small>}
+      <b>{n}</b> {word}
     </span>
     {sub && <span className="s">{sub}</span>}
   </button>
 );
 
-const Tiles: React.FC<{ s: HomeSummary; limit?: number }> = ({ s, limit }) => {
+const Facts: React.FC<{ s: HomeSummary; limit?: number }> = ({ s, limit }) => {
   const { setTab } = useApp();
   const { profiles: p, proxies: x, fingerprints: f } = s;
+  const many = (n: number, one: string) => (n === 1 ? one : `${one}s`);
   return (
-    <div className="tiles">
-      <Tile
-        kind="profiles"
-        icon={<Users size={12} />}
-        label="Profiles"
-        value={p.total}
-        sub={p.trash > 0 && `${p.trash} in trash`}
+    <div className="facts">
+      <Fact n={p.total} word={many(p.total, 'profile')} sub={p.trash > 0 && `${p.trash} in trash`} onClick={() => setTab('profiles')} />
+      <Fact
+        n={p.queued}
+        word="queued"
+        tone={p.queued ? 'warn' : undefined}
+        sub={limit && `${limit} can run at once`}
         onClick={() => setTab('profiles')}
       />
-      <Tile kind="running" icon={<PlayCircle size={12} />} label="Running" value={p.live} of={limit} onClick={() => setTab('profiles')} />
-      <Tile kind="queued" icon={<Clock size={12} />} label="Queued" value={p.queued} onClick={() => setTab('profiles')} />
-      <Tile kind="errors" icon={<CircleAlert size={12} />} label="Errors" value={p.errors} onClick={() => setTab('profiles')} />
-      <Tile
-        kind="proxies"
-        icon={<Earth size={12} />}
-        label="Proxies"
-        value={x.total}
+      <Fact n={p.errors} word={many(p.errors, 'error')} tone={p.errors ? 'danger' : undefined} onClick={() => setTab('profiles')} />
+      <Fact
+        n={x.total}
+        word={x.total === 1 ? 'proxy' : 'proxies'}
         sub={
           <>
-            <span className="st-ok">{x.ok} ok</span>
+            <span className={x.ok ? 'st-ok' : undefined}>{x.ok} ok</span>
             <span className={x.failed ? 'st-error' : undefined}>{x.failed} failed</span>
             <span>{x.unchecked} unchecked</span>
           </>
         }
         onClick={() => setTab('proxies')}
       />
-      <Tile
-        kind="fpts"
-        icon={<Fingerprint size={12} />}
-        label="Free fingerprints"
-        value={f.free}
-        of={f.total}
-        alert={f.total > 0 && f.free === 0 ? 'warn' : undefined}
+      <Fact
+        n={f.free}
+        word={`free ${many(f.free, 'fingerprint')}`}
+        tone={f.total > 0 && f.free === 0 ? 'warn' : undefined}
+        sub={`of ${f.total}`}
         onClick={() => setTab('fingerprints')}
       />
     </div>
@@ -284,7 +267,7 @@ const LiveRow: React.FC<{ live: PoolStatus['live'][number]; session?: SessionRec
   return (
     <div className="live-row">
       <button className="who" onClick={() => openProfile(live.id)} aria-label={`Open ${live.id}`}>
-        <Avatar s={session ?? { id: live.id }} size={26} />
+        <Avatar s={{ id: live.id, color: session?.color, status: 'live' }} size={34} />
         <span>
           <span className="name" title={live.id}>
             {live.id}
@@ -321,10 +304,10 @@ const LiveRow: React.FC<{ live: PoolStatus['live'][number]; session?: SessionRec
 };
 
 const RunRow: React.FC<{ r: HomeRun; onClick: () => void }> = ({ r, onClick }) => (
-  <button className="home-row" onClick={onClick} title={`${r.scriptName} on ${r.targets} — open Automation`}>
+  <button className="home-row" onClick={onClick} title={`${r.scriptName} on ${r.targets}, open Automation`}>
     <span className="name">{r.scriptName}</span>
     <span className="counts">
-      <span className="st-ok">
+      <span className={r.ok ? 'st-ok' : undefined}>
         {r.ok}/{r.targets} ok
       </span>
       {r.error > 0 && <span className="st-error">{r.error} failed</span>}
@@ -362,7 +345,7 @@ const Problems: React.FC<{ problems: LogEntry[] }> = ({ problems }) => {
             <div className="prob-who">
               {id ? (
                 <>
-                  <Avatar s={s ?? { id }} size={20} />
+                  <Avatar s={s ?? { id }} size={24} />
                   <span className="name">{id}</span>
                   {!s && <span className="sub">no longer exists</span>}
                 </>
@@ -374,7 +357,7 @@ const Problems: React.FC<{ problems: LogEntry[] }> = ({ problems }) => {
               const inner = (
                 <>
                   <time dateTime={l.timestamp}>{clock(l.timestamp)}</time>
-                  <span className="msg">{l.message}</span>
+                  <span className="msg">{firstLine(l.message)}</span>
                 </>
               );
               return s ? (
@@ -431,7 +414,7 @@ const Setup: React.FC<{ s: HomeSummary }> = ({ s }) => {
   ];
   return (
     <div className="card setup">
-      <Empty icon={<FaceHuddle />} text="No profiles yet" hint="Three steps to a first browser." />
+      <Empty icon={<FaceHuddle />} text="Three steps to a first browser" />
       <ol className="steps">
         {steps.map((st, i) => (
           <li key={st.title} className={st.done ? 'done' : undefined}>

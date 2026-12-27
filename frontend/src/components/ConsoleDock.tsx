@@ -17,7 +17,8 @@ import type { LogEntry } from '../types';
 type Size = 'closed' | 'normal' | 'tall';
 type Level = 'all' | 'info' | 'success' | 'warn' | 'error';
 
-const LEVELS: Level[] = ['all', 'info', 'success', 'warn', 'error'];
+const LEVEL_NAME: Record<Level, string> = { all: 'All', info: 'Info', success: 'Success', warn: 'Warnings', error: 'Errors' };
+const LEVELS = Object.keys(LEVEL_NAME) as Level[];
 
 const time = (iso: string) =>
   new Date(iso).toLocaleTimeString([], {
@@ -89,7 +90,7 @@ export const ConsoleDock: React.FC<{
     const url = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'sessionmanager.log';
+    a.download = 'trouply.log';
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -134,7 +135,7 @@ export const ConsoleDock: React.FC<{
               <Search size={13} />
               <input
                 className="input"
-                style={{ height: 26, fontSize: 11.5 }}
+                style={{ height: 28 }}
                 placeholder="Filter"
                 value={q}
                 onChange={(e) => setQ(e.target.value)}
@@ -145,7 +146,7 @@ export const ConsoleDock: React.FC<{
             <div className="seg" role="group" aria-label="Log level">
               {LEVELS.map((l) => (
                 <button key={l} aria-pressed={level === l} onClick={() => setLevel(l)}>
-                  {l === 'all' ? 'All' : l}
+                  {LEVEL_NAME[l]}
                 </button>
               ))}
             </div>

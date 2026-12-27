@@ -28,7 +28,7 @@ You run them all from one window.
 | Feature | What you get |
 | :--- | :--- |
 | 🍪 **Separate profiles** | Cookies, logins, tabs and history never mix between profiles. |
-| 🧬 **A device of its own** | Graphics card, cores, memory, canvas and audio differ per profile and stay the same at every start. |
+| 🧬 **A device of its own** | Graphics card, cores, memory and the way text is drawn differ per profile, and stay the same at every start. |
 | 🌍 **Follows the proxy** | Timezone, language, location, DNS and WebRTC match the address the proxy comes out at. |
 | 🔒 **No proxy, no traffic** | If the proxy fails, nothing goes out over your own connection. The browser never holds the proxy password. |
 | ✅ **Profile check** | One click shows whether a profile leaks your real address and whether its device stays the same. |
@@ -138,6 +138,7 @@ Two profiles on the same computer, as BrowserLeaks sees their graphics cards.
 - **Pictures:** the proxy's address and city are covered. Nothing else on the pages was changed.
 - **Not listed:** BrowserScan and EFF Cover Your Tracks did not finish loading in our runs.
 - **Canvas:** each profile draws in its own way, and BrowserLeaks calls that drawing unique. It keeps your profiles apart from each other. It does not make them blend in with everybody else.
+- **Still shared:** two profiles on one PC can show the same 3D picture (WebGL), audio, fonts and screen size.
 - **No promise:** sites change their checks all the time. A good result today is not a promise for tomorrow or for another site.
 
 </details>

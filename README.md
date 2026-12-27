@@ -1,153 +1,361 @@
 <div align="center">
 
-# ⚡ Trouply
-**Multi-Threaded Anti-Detect Orchestrator & GUI Panel with InvisiblePlaywright**
+<img src="docs/images/hero.png" width="100%" alt="Trouply: one PC, a separate browser for every profile" />
 
-<p align="center">
-  <img src="https://img.shields.io/badge/Trouply-v1.2.0-8B5CF6?style=for-the-badge&logo=codeigniter&logoColor=white&labelColor=111111" alt="Trouply" />
-  <img src="https://img.shields.io/badge/React-19-61dafb?style=for-the-badge&logo=react&logoColor=black&labelColor=111111" alt="React" />
-  <img src="https://img.shields.io/badge/TypeScript-Ready-3178c6?style=for-the-badge&logo=typescript&logoColor=white&labelColor=111111" alt="TypeScript" />
-  <img src="https://img.shields.io/badge/InvisiblePlaywright-Stealth-FF7139?style=for-the-badge&logo=firefox&logoColor=white&labelColor=111111" alt="InvisiblePlaywright" />
-</p>
+<br/><br/>
 
-One Profile • One Sticky Proxy • One Hardware Fingerprint • Dual Cookie Persistence
+<img src="https://img.shields.io/badge/version-1.3.0-FF5B4A?style=for-the-badge&labelColor=1B1C1F" alt="Version 1.3.0" />
+<img src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-3BC26E?style=for-the-badge&labelColor=1B1C1F" alt="Windows 10 and 11, 64-bit" />
+<img src="https://img.shields.io/badge/Chromium-159-56A8F5?style=for-the-badge&labelColor=1B1C1F" alt="Chromium 159" />
+<img src="https://img.shields.io/badge/runs-on%20your%20PC-FFB43B?style=for-the-badge&labelColor=1B1C1F" alt="Runs on your PC" />
+
+### 🎭 A browser profile manager for Windows
+
+Every profile gets its own cookies, its own proxy and its own device.<br/>
+You run them all from one window.
+
+**[✨ Features](#-what-it-does)** &nbsp;•&nbsp; **[🎬 In action](#-see-it-in-action)** &nbsp;•&nbsp; **[🧪 Test results](#-tested-on-real-sites)** &nbsp;•&nbsp; **[🚀 Get started](#-get-started)** &nbsp;•&nbsp; **[🤖 Scripts and API](#-scripts-and-api)** &nbsp;•&nbsp; **[❓ FAQ](#-faq)**
 
 </div>
 
----
+> [!NOTE]
+> The pictures and test results on this page are from **version 1.3.0**. The code in this repository is still **1.2.0**, which looks different and runs on a Firefox engine. The 1.3.0 code follows.
 
-## ✨ Highlights
+<br/>
 
-- **🔒 InvisiblePlaywright Stealth Engine** — Undetected Firefox patched at C++ source level with Bayesian fingerprinting and Cloudflare Turnstile / reCAPTCHA bypass.
-- **🖱️ Humanized Bezier Cursor Motion** — Byte-identical real mouse input with Bezier-curved arcs and human timing (no teleporting).
-- **🚀 Native Desktop App** — Edge WebView2 integration for a seamless, frameless, and native Windows experience.
-- **⚡ Multi-Threaded Orchestrator** — High-performance thread pool and queue management for scaling sessions.
-- **🛡️ Sticky Proxies** — Absolute isolation with dedicated SOCKS5/HTTP IPs routed without local DNS leaks.
-- **🍪 Dual Persistence** — Bulletproof session persistence handling native Firefox profiles and JSON cookie layers.
-- **📜 Scripts** — A script library you run on live profiles from the panel: in-page snippets, Playwright-style automation, and auto-run-on-launch userscripts.
-- **🗂️ Profile management** — Tags, labels and colours with filters; bulk tag / label / stop / run / trash; clone; per-profile start pages; cookie import & export; a 48-hour trash with restore.
-- **🌍 Exit-IP aware** — The proxy checker geolocates the proxy's *exit* IP, and the browser's timezone and locale follow that same exit IP at launch.
-- **📊 Professional GUI Panel** — Compact React 19 + TypeScript dashboard with a live event log.
+## ✨ What it does
 
----
+| Feature | What you get |
+| :--- | :--- |
+| 🍪 **Separate profiles** | Cookies, logins, tabs and history never mix between profiles. |
+| 🧬 **A device of its own** | Graphics card, cores, memory, canvas and audio differ per profile and stay the same at every start. |
+| 🌍 **Follows the proxy** | Timezone, language, location, DNS and WebRTC match the address the proxy comes out at. |
+| 🔒 **No proxy, no traffic** | If the proxy fails, nothing goes out over your own connection. The browser never holds the proxy password. |
+| ✅ **Profile check** | One click shows whether a profile leaks your real address and whether its device stays the same. |
+| 🗂️ **Built for many profiles** | Folders, statuses, tags, notes, templates, filters, bulk actions, and a trash you can restore from for 48 hours. |
+| 🤖 **Scripts and an API** | Run a script on one profile or on all running ones, or connect Playwright, Selenium or Node.js. |
+| 🌗 **Dark and light** | Eight accent colours, a resizable window and a tray icon. |
 
-## 🚀 Quick Start
+<br/>
 
-Launch Trouply exactly how you prefer. The system intelligently manages the backend server lifecycle.
+## 🎬 See it in action
 
-### Install (Windows 10/11 x64)
-Run `Trouply-Setup-1.2.0.exe`. It installs for your user only (no admin prompt) into `%LOCALAPPDATA%\Programs\Trouply`, with its own Node.js and Python runtimes — nothing else to install.
+### 👀 A quick tour
 
-- **Browser engine.** The patched Firefox (~240 MB download, ~550 MB on disk) is fetched at the end of Setup into `%LOCALAPPDATA%\invisible-playwright`. If that fails (offline), use **Settings → Browser engine → Download** in the panel, or run Setup again.
-- **Visual C++ runtime.** The engine needs the Microsoft Visual C++ 2015–2022 x64 runtime. Setup warns when it is missing and links to [the download](https://aka.ms/vs/17/release/vc_redist.x64.exe).
-- **Uninstall** keeps your profiles, cookies, proxies and logs unless you choose to delete them. The engine cache is left in place.
+<img src="docs/images/tour.gif" width="100%" alt="Going through Home, Profiles, a profile's details, Proxies, Fingerprints and Settings" />
 
-### Desktop App (Recommended)
-Launch the native, frameless Edge WebView2 desktop app. It handles the local server silently in the background and lives in the system tray.
+### ➕ A new profile in a few seconds
 
-- **One copy at a time.** Opening it again while it's running shows an *already running* notice and offers to bring up the dashboard.
-- **Closing the window** keeps browsers running in the tray by default. Switch to *Quit app* in **Settings → App** to have closing the window exit everything.
-- **Quit** (Settings or the tray menu) closes every browser, saving its cookies first, then exits.
+Give it a name, pick a browser, press **Create**. Trouply adds a free proxy and a device by itself.
+
+<img src="docs/images/create.gif" width="100%" alt="Creating a profile and choosing its browser" />
+
+### ▶️ One script, every running profile
+
+<img src="docs/images/run.gif" width="100%" alt="Running a script on three profiles at once" />
+
+<br/>
+
+## 🖼️ Screenshots
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/home.png" alt="Home page" /><br/><b>🏠 Home</b><br/>What runs now, recent runs and problems.</td>
+    <td width="50%"><img src="docs/images/profile.png" alt="Profile details" /><br/><b>🎭 Profile details</b><br/>Notes, status, tags, start pages, browser and proxy.</td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/proxies.png" alt="Proxies page" /><br/><b>🌍 Proxies</b><br/>Exit address, place, speed and which profile uses it.</td>
+    <td><img src="docs/images/fingerprints.png" alt="Fingerprints page" /><br/><b>🧬 Fingerprints</b><br/>The devices you can give to a profile.</td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/automation.png" alt="Automation page" /><br/><b>🤖 Automation</b><br/>Write a script, run it, put it on a schedule.</td>
+    <td><img src="docs/images/api.png" alt="API page" /><br/><b>🔌 API</b><br/>Ready examples for cURL, Node.js, Selenium and Playwright.</td>
+  </tr>
+  <tr>
+    <td><img src="docs/images/browsers.png" alt="Browsers in Settings" /><br/><b>🌐 Browsers</b><br/>Download one, or use the Chrome you already have.</td>
+    <td><img src="docs/images/light.png" alt="Profiles page in the light theme" /><br/><b>☀️ Light theme</b><br/>The same app, for daytime.</td>
+  </tr>
+</table>
+
+<sub>📌 The profiles, proxies and addresses in these pictures are made up.</sub>
+
+<br/>
+
+## 🧪 Tested on real sites
+
+Real pages, opened by real Trouply profiles through a US proxy on 27 December 2026.
+
+### 🔬 Pixelscan, live
+
+<img src="docs/images/pixelscan.gif" width="100%" alt="Pixelscan checking a Trouply profile and calling its fingerprint consistent" />
+
+### 📋 Results
+
+| Test | 🟠 Trouply Chromium | 🟢 ABS |
+| :--- | :--- | :--- |
+| **[Pixelscan](https://pixelscan.net/fingerprint-check)** | ✅ Consistent, no masking, proxy or automation detected | ✅ Consistent, no masking, proxy or automation detected |
+| **[BrowserLeaks WebRTC](https://browserleaks.com/webrtc)** | ✅ No leak | ✅ No leak |
+| **[BrowserLeaks DNS](https://browserleaks.com/dns)** | ✅ Only Google and Cloudflare servers seen | ✅ Only Google and Cloudflare servers seen |
+| **[SannySoft](https://bot.sannysoft.com)** | ✅ No failed lines | ✅ No failed lines |
+| **[CreepJS](https://abrahamjuliot.github.io/creepjs/)** | ✅ 0% headless, 0% stealth<br/>⚠️ 25% "like headless" | ✅ 0% headless, 0% stealth<br/>⚠️ 19% "like headless" |
+| **Our own leak test** | ✅ 19 of 19 checks | ✅ 21 of 21 checks |
+
+<details>
+<summary><b>📸 Open the full-size pictures</b></summary>
+
+<br/>
+
+**Pixelscan**
+
+<img src="docs/images/test-pixelscan.png" width="100%" alt="Pixelscan result: fingerprint is consistent" />
+
+**BrowserLeaks WebRTC**
+
+<img src="docs/images/test-webrtc.png" width="100%" alt="BrowserLeaks WebRTC result: no leak" />
+
+**CreepJS**
+
+<img src="docs/images/test-creep.png" width="100%" alt="CreepJS result" />
+
+**SannySoft**
+
+<img src="docs/images/test-sanny.png" width="60%" alt="SannySoft result: all lines green" />
+
+</details>
+
+### 🎭 One PC, two devices
+
+Two profiles on the same computer, as BrowserLeaks sees their graphics cards.
+
+<img src="docs/images/two-devices.png" width="100%" alt="Profile A shows an RTX 4060 with 28 cores, profile B shows a T1000 with 16 cores" />
+
+<details>
+<summary><b>🔎 How we tested, and what these results do not say</b></summary>
+
+<br/>
+
+- **Browsers:** Trouply Chromium 159.0.8154.112 and ABS 159.0.8154.113-6, both running without a visible window.
+- **Pictures:** the proxy's address and city are covered. Nothing else on the pages was changed.
+- **Not listed:** BrowserScan and EFF Cover Your Tracks did not finish loading in our runs.
+- **Canvas:** each profile draws in its own way, and BrowserLeaks calls that drawing unique. It keeps your profiles apart from each other. It does not make them blend in with everybody else.
+- **No promise:** sites change their checks all the time. A good result today is not a promise for tomorrow or for another site.
+
+</details>
+
+<br/>
+
+## 🌐 Pick your browser
+
+Set a default in **Settings → Browsers**, or choose one per profile.
+
+| | 🟠 Trouply Chromium | 🟢 ABS | 🔵 Your own Chrome |
+| :--- | :--- | :--- | :--- |
+| **What it is** | Google's Chrome for Testing, kept apart from your own Chrome | A Chromium build that changes the device inside the browser itself | The Chrome already on your PC |
+| **Download** | 218 MB (480 MB on disk) | 149 MB (470 MB on disk) | Nothing |
+| **Good to know** | Netflix and other protected video do not play | Made by [one developer](https://github.com/MaestroOfAutomation/AntidetectBrowserSolution), not signed, and its changes are not public | Plays protected video |
+
+> [!IMPORTANT]
+> Windows 11 with Smart App Control turned on may refuse to start ABS, because it is not signed.
+
+<br/>
+
+## 🚀 Get started
+
+There is no ready-made download yet, so you run Trouply from its code.
+
+**🧰 You need:** Windows 10 or 11 (64-bit), [Node.js](https://nodejs.org) 18 or newer, [Python 3.11](https://www.python.org/downloads/) and the [Visual C++ runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe).
+
+**1️⃣ Get the code and its packages**
+
+```powershell
+git clone https://github.com/Suraj64x/Trouply.git
+cd Trouply
+npm install
+npm --prefix backend install
+npm --prefix frontend install
+py -3.11 -m venv .venv
+.venv\Scripts\pip install -r requirements.txt
+```
+
+**2️⃣ Build the panel**
+
+```powershell
+npm run build:ui
+```
+
+**3️⃣ Start it**
+
 ```powershell
 npm run app
-# Or simply double-click Trouply.exe
 ```
 
-### Web Browser Mode
-Start the backend and open the sleek React dashboard in your default browser at `http://127.0.0.1:47301`.
-```powershell
-npm start
-```
+You can also double-click `Trouply.exe`, or run `npm start` to open the panel in your own browser at `http://127.0.0.1:47301`.
 
-### Legacy CLI
-Prefer the terminal? Run the classic interactive CLI menu.
-```powershell
-npm run cli
-```
+**4️⃣ Add a browser** in **Settings** (**Browsers** in 1.3.0, **Browser engine** in 1.2.0), paste your proxies in **Proxies** (one per profile), and create your first profile 🎉
 
----
+<br/>
 
-## 📜 Scripts
+## 🤖 Scripts and API
 
-Open **Scripts** in the panel, write or pick a script, choose **Selected** or **All running** profiles, and press **Run** (`Ctrl+Enter`). Results stream in per profile; **Stop** cancels a run. Unsaved edits run as-is.
+### 📜 Scripts
 
-**Page** scripts run inside the current tab, like the DevTools console. `return` a value to see it.
+Open **Automation**, write or pick a script, choose the profiles and press **Run**. The results come in per profile.
+
+A **Page** script runs inside the current tab, like the DevTools console:
 
 ```js
 return { title: document.title, links: document.links.length };
 ```
 
-Turn on **Auto-run on every page at launch** to inject a page script into every page of matching profiles, like a userscript. Scope it by URL glob (`*://*.example.com/*`) and by profile tags.
-
-**Automation** scripts drive the tab across page loads:
+An **Automation** script drives the tab across pages:
 
 ```js
-await page.goto('https://example.com/login');
-await page.fill('#email', profile.email);
-await page.type('#password', 'secret', { delay: 80 });
-await page.click('button[type=submit]');
-await page.waitFor('.dashboard');
-log('signed in as', profile.id);
-return await page.screenshot();   // shown as a thumbnail in the results
+await page.goto('https://example.com');
+await page.waitFor('h1');
+await page.scroll(random(250, 700));
+log('opened by', profile.id);
+return await page.screenshot();   // shown as a small picture in the results
 ```
 
-| In scope | |
+<details>
+<summary><b>📚 Everything a script can use</b></summary>
+
+<br/>
+
+| Name | What is in it |
 | :--- | :--- |
-| `page` | `goto` `click` `fill` `type` `press` `waitFor` `scroll` `evaluate` `newTab` `screenshot` `url` `title` `cookies` — each accepts `{ timeout }` |
+| `page` | `goto` `click` `fill` `type` `press` `waitFor` `scroll` `evaluate` `newTab` `screenshot` `url` `title` `cookies` (each takes `{ timeout }`) |
 | `profile` | `id` `email` `notes` `tags` `proxy` |
-| helpers | `log(...)` `sleep(ms)` `random(min, max)` — also available in page scripts |
+| Helpers | `log(...)` `sleep(ms)` `random(min, max)`, also in page scripts |
 
-Automation scripts stop after 10 minutes.
+An automation script stops after 10 minutes. A page script can also run on every page from the start, limited to the addresses and tags you choose.
 
-> **Security.** Automation scripts run with the same access as the app, so the server only accepts requests from this computer. It binds to `127.0.0.1` and refuses foreign `Origin`/`Host` headers (which also blocks DNS rebinding). It also refuses state-changing requests that lack the panel's `X-SMP` header. Don't expose it on a network.
+</details>
 
----
+### 🔌 Connect Playwright
 
-## 🏗️ Architecture
+Start a profile, ask for its address, and drive it from your own code:
 
-A clean, modular enterprise structure.
+```js
+import { chromium } from 'playwright';
+
+const r = await fetch('http://127.0.0.1:47301/api/sessions/Shop%20North/cdp', {
+  method: 'POST',
+  headers: { 'X-SMP': '1' },
+});
+const { wsEndpoint } = await r.json();
+
+const browser = await chromium.connectOverCDP(wsEndpoint);
+const page = browser.contexts()[0].pages()[0];
+console.log(await page.title());
+```
+
+The **API** page in the app has the same example for your own profiles, also for cURL, Node.js and Selenium.
+
+> [!WARNING]
+> Scripts have the same access to your PC as the app itself. The panel only accepts requests from this computer, so do not open it to a network.
+
+<br/>
+
+## 🏗️ How it is built
+
+```mermaid
+flowchart LR
+  A["🖥️ Trouply.exe<br/>C# window"] --> B["🎨 Panel<br/>React 19 + TypeScript"]
+  B --> C["⚙️ Server<br/>Node.js, only on your PC"]
+  C --> D["🎭 One worker per profile<br/>Python + Playwright"]
+  D --> E["🌐 Chromium"]
+  E --> F["🔒 Local tunnel"]
+  F --> G["🌍 Your proxy"]
+```
 
 ```text
 Trouply/
-├── Trouply.exe      # Native Windows Desktop Executable (Edge WebView)
-├── backend/                   # Node.js Server & Session Engine
-│   └── src/                   # Express REST API, WebSockets, Orchestrator, InvisiblePlaywright Runner
-├── frontend/                  # React 19 + Vite GUI Panel
-│   └── src/                   # UI Components, API Clients, Design Tokens
-├── launcher/                  # C# Native Launcher Source
-├── data/                      # Local Storage (Profiles, Cookies)
-├── resources/                 # Input Data (Proxies, Fingerprints, Accounts)
-└── updates/                   # Output Reports (CSV, HTML, Logs)
+├── 🖥️ launcher/     the Windows app (C#, WebView2)
+├── 🎨 frontend/     the panel (React 19, Vite)
+├── ⚙️ backend/      the server, the workers and their tests
+├── 📦 installer/    the Setup program (Inno Setup)
+├── 🛠️ scripts/      build scripts
+├── 🗃️ resources/    your proxies and fingerprints (never committed)
+└── 💾 data/         your profiles and cookies (never committed)
 ```
 
----
+<details>
+<summary><b>🛠️ All commands</b></summary>
 
-## 🛠️ Command Reference
+<br/>
 
-Master orchestration scripts at your fingertips.
-
-| Command | Description |
+| Command | What it does |
 | :--- | :--- |
-| `npm run app` | Launches the native Windows desktop app |
-| `npm start` | Starts backend & opens dashboard in default web browser |
-| `npm run cli` | Runs the interactive terminal CLI |
-| `npm run build` | Compiles both the React frontend and `Trouply.exe` |
-| `npm run build:ui`| Rebuilds only the React frontend |
-| `npm run build:exe`| Recompiles `Trouply.exe` using `csc.exe` |
-| `npm run selfcheck`| Runs automated environment and dependency verification |
-| `npm run stage` | Assembles the installable app with its runtimes in `build/stage` |
-| `npm run build:setup` | Builds the UI, the exe and the stage, then `release/Trouply-Setup-<version>.exe` |
+| `npm run app` | Starts the Windows app |
+| `npm start` | Starts the server and opens the panel in your browser |
+| `npm run cli` | Opens the old terminal menu |
+| `npm run build` | Builds the panel and `Trouply.exe` |
+| `npm run build:ui` | Builds only the panel |
+| `npm run build:exe` | Builds only `Trouply.exe` |
+| `npm run selfcheck` | Checks that everything needed is there |
+| `npm run build:setup` | Builds the Setup program into `release/` (needs [Inno Setup 6](https://jrsoftware.org/isinfo.php)) |
 
-### Building the installer
+</details>
 
-Needs [Inno Setup 6](https://jrsoftware.org/isinfo.php) (`ISCC.exe`), the developer `.venv` (`pip install -r requirements.txt`) and Node on `PATH`. Nothing is downloaded at build time: `scripts/stage.ps1` copies the local CPython 3.11 install behind `.venv` plus the venv's packages into `runtime\python`, the running `node.exe` into `runtime\node`, and a production-only `backend\node_modules`. The version comes from `package.json`. Wizard images are regenerated with `installer\make-assets.ps1`.
+<br/>
 
-```powershell
-npm run build:setup
-```
+## ❓ FAQ
+
+<details>
+<summary><b>💾 Where is my data?</b></summary>
+<br/>
+
+On your PC, in the `data` folder. Browsers you download go to `%LOCALAPPDATA%\Trouply`.
+
+</details>
+
+<details>
+<summary><b>🌍 Do I need proxies?</b></summary>
+<br/>
+
+Yes. Every new profile takes one free proxy from your list, and a proxy belongs to one profile only. HTTP and SOCKS5 proxies work. Trouply does not come with any.
+
+</details>
+
+<details>
+<summary><b>🧩 Does it solve captchas?</b></summary>
+<br/>
+
+No. When a site shows one, you solve it yourself in the profile's window.
+
+</details>
+
+<details>
+<summary><b>🚪 What happens when I close the window?</b></summary>
+<br/>
+
+Trouply quits and closes every browser, after saving its cookies. If profiles are still running, it asks first. In **Settings → App** you can choose to keep it in the tray instead.
+
+</details>
+
+<details>
+<summary><b>🍎 Is there a Mac or Linux version?</b></summary>
+<br/>
+
+No, only Windows.
+
+</details>
+
+<br/>
+
+## 🤝 Use it fairly
+
+Trouply is for work where you need separate browsers: client accounts, testing your own shop in other countries, checking your own ads, or keeping work and private life apart. Follow the rules of the sites you visit and the law where you live.
 
 <br/>
 
 <div align="center">
-  <sub>Built with 🖤 by the Trouply Team</sub>
+
+<img src="assets/logo.svg" width="72" alt="Trouply" />
+
+**Made with 🧡 by the Trouply team**
+
+⭐ If it helps you, leave a star.
+
 </div>

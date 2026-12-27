@@ -8,6 +8,7 @@
 <img src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-3BC26E?style=for-the-badge&labelColor=1B1C1F" alt="Windows 10 and 11, 64-bit" />
 <img src="https://img.shields.io/badge/Chromium-159-56A8F5?style=for-the-badge&labelColor=1B1C1F" alt="Chromium 159" />
 <img src="https://img.shields.io/badge/runs-on%20your%20PC-FFB43B?style=for-the-badge&labelColor=1B1C1F" alt="Runs on your PC" />
+<a href="LICENSE"><img src="https://img.shields.io/badge/license-AGPL--3.0-B9BDC6?style=for-the-badge&labelColor=1B1C1F" alt="License: AGPL-3.0" /></a>
 
 ### 🎭 A browser profile manager for Windows
 
@@ -348,6 +349,12 @@ No, only Windows.
 ## 🤝 Use it fairly
 
 Trouply is for work where you need separate browsers: client accounts, testing your own shop in other countries, checking your own ads, or keeping work and private life apart. Follow the rules of the sites you visit and the law where you live.
+
+<br/>
+
+## ⚖️ Licence
+
+Trouply is under the [GNU AGPL-3.0](LICENSE). You may use, change and share it. If you share a changed version, or let others use it over a network, you have to offer them its source code under the same licence. The packages and browsers it uses keep their own licences.
 
 <br/>
 

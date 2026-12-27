@@ -4,7 +4,7 @@
 
 <br/><br/>
 
-<img src="https://img.shields.io/badge/version-1.3.0-FF5B4A?style=for-the-badge&labelColor=1B1C1F" alt="Version 1.3.0" />
+<img src="https://img.shields.io/badge/version-1.4.0-FF5B4A?style=for-the-badge&labelColor=1B1C1F" alt="Version 1.4.0" />
 <img src="https://img.shields.io/badge/Windows-10%20%2F%2011%20x64-3BC26E?style=for-the-badge&labelColor=1B1C1F" alt="Windows 10 and 11, 64-bit" />
 <img src="https://img.shields.io/badge/Chromium-159-56A8F5?style=for-the-badge&labelColor=1B1C1F" alt="Chromium 159" />
 <img src="https://img.shields.io/badge/runs-on%20your%20PC-FFB43B?style=for-the-badge&labelColor=1B1C1F" alt="Runs on your PC" />
@@ -14,7 +14,7 @@
 Every profile gets its own cookies, its own proxy and its own device.<br/>
 You run them all from one window.
 
-**[✨ Features](#-what-it-does)** &nbsp;•&nbsp; **[🎬 In action](#-see-it-in-action)** &nbsp;•&nbsp; **[🧪 Test results](#-tested-on-real-sites)** &nbsp;•&nbsp; **[🚀 Get started](#-get-started)** &nbsp;•&nbsp; **[🤖 Scripts and API](#-scripts-and-api)** &nbsp;•&nbsp; **[❓ FAQ](#-faq)**
+**[✨ Features](#-what-it-does)** &nbsp;•&nbsp; **[🎬 In action](#-see-it-in-action)** &nbsp;•&nbsp; **[🧪 Test results](#-tested-on-real-sites)** &nbsp;•&nbsp; **[⬇️ Download](https://github.com/Suraj64x/Trouply/releases/latest)** &nbsp;•&nbsp; **[🚀 Get started](#-get-started)** &nbsp;•&nbsp; **[🤖 Scripts and API](#-scripts-and-api)** &nbsp;•&nbsp; **[❓ FAQ](#-faq)**
 
 </div>
 
@@ -159,7 +159,13 @@ Set a default in **Settings → Browsers**, or choose one per profile.
 
 ## 🚀 Get started
 
-There is no ready-made download yet, so you run Trouply from its code.
+### ⬇️ The easy way: the setup file
+
+1. Download `Trouply-Setup-1.4.0.exe` from the **[latest release](https://github.com/Suraj64x/Trouply/releases/latest)** and run it. It needs no admin rights and brings its own Node.js and Python.
+2. The file is not signed, so Windows may say "Windows protected your PC". Choose **More info**, then **Run anyway**. The release page lists the file's SHA-256 so you can check your copy.
+3. Add a browser in **Settings → Browsers**, paste your proxies in **Proxies** (one per profile), and create your first profile 🎉
+
+### 🛠️ Or run it from the code
 
 **🧰 You need:** Windows 10 or 11 (64-bit), [Node.js](https://nodejs.org) 18 or newer, [Python 3.11](https://www.python.org/downloads/) and the [Visual C++ runtime](https://aka.ms/vs/17/release/vc_redist.x64.exe).
 

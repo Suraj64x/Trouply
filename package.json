@@ -1,6 +1,6 @@
 {
   "name": "trouply",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "private": true,
   "description": "Per-session profiles with sticky proxy + invisible_playwright stealth engine",
   "main": "backend/src/manager.js",

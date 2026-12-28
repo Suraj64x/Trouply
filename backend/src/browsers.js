@@ -329,7 +329,8 @@ function fallbackBrowser() {
   const own = downloads.CATALOG[0];
   if (fs.existsSync(downloads.exeOf(own))) return own.id;
   const roots = [process.env.ProgramFiles, process.env["ProgramFiles(x86)"], process.env.LOCALAPPDATA].filter(Boolean);
-  return roots.some((r) => fs.existsSync(path.join(r, KNOWN[0].tail))) ? "chrome" : own.id;
+  if (roots.some((r) => fs.existsSync(path.join(r, KNOWN[0].tail)))) return "chrome";
+  return (downloads.CATALOG.find((b) => fs.existsSync(downloads.exeOf(b))) || own).id;
 }
 
 /** Everything found, offered or not: ids on existing profiles must keep resolving. */

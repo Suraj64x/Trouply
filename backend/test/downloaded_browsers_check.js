@@ -227,10 +227,17 @@ const TESTS = {
     check("abs: location is denied by default", /^denied 1/.test(one.position), one.position);
     check("abs: it calls itself Chrome, also without a window", /Chrome\/159\.0\.0\.0/.test(one.page[0]) && one.brands.includes("Google Chrome"), [one.page[0], one.brands]);
     check("abs: every profile draws in its own way", one.canvas[0] !== other.canvas[0], [one.canvas, other.canvas]);
+    check("abs: every profile has a graphics card of its own, of this PC's family", one.gpu !== other.gpu && one.webgpu + "" === other.webgpu + "", [one.gpu, other.gpu, one.webgpu]);
     const [again, bound] = await Promise.all([run({ ...a, geolocation: "spoof" }, { proxy, extra: more }), run(profile("qa-abs-c", 9303, "abs", { fingerprint: { ...FPT, webgl: ABS_GPU } }), { proxy })]);
     const sockets = stopWatch();
     stopWatch = watchSockets(exe, folder);
-    const bare = await run(profile("qa-abs-d", 404, "abs"));
+    // From before 1.7: started without a card of its own, so it keeps showing the real one.
+    const old = profile("qa-abs-d", 404, "abs");
+    const oldFile = path.join(old.userDataDir, "abs-device.json");
+    fs.mkdirSync(old.userDataDir, { recursive: true });
+    fs.writeFileSync(oldFile, "{}");
+    const bare = await run(old);
+    check("abs: a profile that ran before keeps the card it had", bare.gpu && !JSON.parse(fs.readFileSync(oldFile, "utf8")).gpu_renderer, bare.gpu);
     await common("abs", one, again, other, sockets, bare, stopWatch());
     check("abs: canvas and sound come back after a restart", one.canvas[0] === again.canvas[0] && one.sound === again.sound, [one.canvas, again.canvas, one.sound, again.sound]);
     check("abs: location is the proxy's when allowed", Math.abs(again.position[0] - EXIT.lat) < 0.2 && Math.abs(again.position[1] - EXIT.lon) < 0.2, again.position);

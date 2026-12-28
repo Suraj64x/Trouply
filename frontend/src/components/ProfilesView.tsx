@@ -73,7 +73,7 @@ import {
 } from '../features/organize/parts';
 import { layoutPoint } from '../zoom';
 import { tagTone } from '../ui';
-import { DEFAULT_ENGINE, useBrowsers } from '../features/engines/store';
+import { DEFAULT_ENGINE, markOf, useBrowsers } from '../features/engines/store';
 
 type StatusFilter = 'all' | 'live' | 'ready' | 'error';
 
@@ -113,8 +113,8 @@ interface Props {
 }
 
 /**
- * Which engine a profile runs on, beside its name: F for a Firefox build, C for a Chromium one,
- * in that family's colour. The Browser column says which build; this is the glance.
+ * Which browser a profile runs on, beside its name: a letter (markOf) and a colour each. The
+ * Browser column says which build; this is the glance.
  */
 const EngineMark: React.FC<{ s: SessionRecord }> = ({ s }) => {
   const { data } = useBrowsers();
@@ -130,8 +130,8 @@ const EngineMark: React.FC<{ s: SessionRecord }> = ({ s }) => {
     );
   }
   return (
-    <span className={`eng-mark sm ${family}`} title={`${b?.name || id}${b?.kind === 'stealth' ? ' (stealth)' : ''}`}>
-      {family === 'chromium' ? 'C' : 'F'}
+    <span className={`eng-mark sm ${family} ${b?.kind || ''}`} title={`${b?.name || id}${b?.kind === 'stealth' ? ' (stealth)' : ''}`}>
+      {b ? markOf(b) : 'F'}
     </span>
   );
 };

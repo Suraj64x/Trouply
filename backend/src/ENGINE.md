@@ -467,7 +467,7 @@ ABS, builds in the engines folder and the user's own Chromium builds. Edge, Brav
 profile says what it was made on and what to do. Playwright's Chromium and Stealth Firefox are
 detected but left out: `everyBrowser()` returns them, and `find()` and `validId()` use it, so a
 profile that already names one keeps launching. New profiles start on Trouply Chromium when it is
-downloaded, else on Chrome (`fallbackBrowser`).
+downloaded, else on Chrome, else on another downloaded one (`fallbackBrowser`).
 
 Versions come from the exe's PE version resource (no process spawn). Detection is cached 60 s;
 custom builds are read fresh. `worker_runner.js` `ENGINES` maps kind → `{ script, label,
@@ -545,8 +545,10 @@ releases. Its patches are not public and it is not signed. Only the browser is u
   adds the exit's timezone and language, writes `abs-device.json` into the profile and passes
   `--fingerprint-config`. No script is put into pages, and it names itself Chrome, also without a window.
 - `revision: 3` is how it draws from the seed. Keep it when updating, or every profile's canvas changes.
-- Without a `.fpt` it shows this PC's own graphics card, and the sound is this PC's too; cores, memory and
-  canvas are the profile's own. The screen is this PC's, or the `.fpt`'s without a window.
+- Without a `.fpt` a new profile gets a graphics card of this PC's own family, as on Chromium: ABS reads it before it
+  starts, so the very first start runs it once without a window to see the real card (`abs_card()`), and
+  `abs-device.json` keeps the choice. Profiles from before 1.7 keep the real card. The sound is this PC's; cores,
+  memory and canvas are the profile's own. The screen is this PC's, or the `.fpt`'s without a window.
 - Measured 2026-12-27 (159.0.8154.113-6, GTX 1650, `downloaded_browsers_check.js abs --window`): nothing around the
   proxy, no WebRTC address, page and worker agree, the same device after a restart. On its own it asked only
   Google's hosts, as Chrome does (75 s, hidden).

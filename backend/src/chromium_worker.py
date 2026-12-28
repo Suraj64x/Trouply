@@ -1065,7 +1065,50 @@ class ChromiumWorker:
         if self.abs:
             where = {"timezone": self.geo.get("timezone"), "locale": self.languages and self.languages[0]}
             device = {k: v for k, v in {**self.abs, **where}.items() if v is not None}
-            (self.profile_dir / ABS_FILE).write_text(json.dumps(device), encoding="utf-8")
+            gpus, file = device.pop("gpus", None), self.profile_dir / ABS_FILE
+            try:
+                before = json.loads(file.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                before = None
+            if gpus and before and before.get("gpu_renderer"):
+                device["gpu_renderer"] = before["gpu_renderer"]
+            file.write_text(json.dumps(device), encoding="utf-8")
+            # Only at the very first start: a profile from before 1.7 keeps the real card it has always shown.
+            card = await self.abs_card(gpus) if gpus and before is None else None
+            if card:
+                file.write_text(json.dumps({**device, "gpu_renderer": card}), encoding="utf-8")
+        return await self.open_browser()
+
+    async def abs_card(self, gpus: Dict[str, List[str]]) -> Optional[str]:
+        """The card a new ABS profile shows. ABS reads it before it starts, so it is started once without
+        a window (~1 s) to see this PC's real one; own_card() picks another of its family."""
+        left = []
+        try:
+            self.browser = await self.open_browser()
+            kill_with_worker(self.browser._process.pid)
+            self.browser.process_event = self.ignore_cdp
+            url = f"http://127.0.0.1:{self.browser.config.port}/json/version"  # WebGPU needs a secure page
+            target = (await self.cdp("Target.createTarget", hidden=True, url=url))["targetId"]
+            tab = SimpleNamespace(session=(await self.cdp("Target.attachToTarget", targetId=target, flatten=True))["sessionId"])
+            for _ in range(100):
+                if await self.quiet(self.evaluate(tab, "location.protocol === 'http:'", None, 2000)):
+                    break
+                await asyncio.sleep(0.1)
+            await self.own_card(tab, gpus)
+            return self.fp.pop("webgl", {}).get("renderer")
+        except Exception as e:
+            log_err(f"could not read the graphics card, the profile shows the real one: {e!r}")
+        finally:
+            if self.browser:
+                left = process_tree(self.browser._process.pid)
+                await self.quiet(asyncio.wait_for(self.cdp("Browser.close"), 2))
+                await asyncio.to_thread(end_processes, left, self.quit_grace)
+                self.browser = None
+
+    async def ignore_cdp(self, message, tx_id=None):
+        pass
+
+    async def open_browser(self):
         return await nodriver.Browser.create(ChromeConfig(
             user_data_dir=str(self.profile_dir), headless=self.headless,
             browser_executable_path=self.browser_path, browser_args=self.launch_args()))

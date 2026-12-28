@@ -70,13 +70,14 @@ function buildPinConfig(record) {
 /** ABS's own keys: one fixed device per profile. The worker adds the exit's timezone and language. */
 function absDevice(record) {
   const seed = record.seed || deriveSeed(record.id);
-  const { hardwareConcurrency, deviceMemory, webgl } = deviceOf(record, seed);
+  const { hardwareConcurrency, deviceMemory, webgl, gpus } = deviceOf(record, seed);
   return {
     seed,
     revision: 3, // how it draws from the seed: a newer one would change every profile's canvas
     hardware_concurrency: hardwareConcurrency,
     device_memory: deviceMemory,
     gpu_renderer: webgl?.renderer,
+    gpus, // without a fingerprint: the worker picks one of these (start_browser), ABS never sees the list
   };
 }
 

@@ -2,11 +2,11 @@ import React, { useState } from 'react';
 import { AppWindow, CircleAlert, Download, FolderOpen, Loader2, Plus, Star, Trash2, X } from 'lucide-react';
 import { useApp, useEvent } from '../../app-context';
 import { Menu, Picker, useUI, type PickerOption } from '../../ui';
-import { DEFAULT_ENGINE, browsersApi, kindLabel, refreshBrowsers, setDownload, size, useBrowsers, type BrowserEntry, type DownloadEvent } from './store';
+import { DEFAULT_ENGINE, browsersApi, kindLabel, markOf, refreshBrowsers, setDownload, size, useBrowsers, type BrowserEntry, type DownloadEvent } from './store';
 
 const GROUPS: Array<{ label: string; test: (b: BrowserEntry) => boolean }> = [
-  { label: 'Stealth', test: (b) => ['stealth', 'abs'].includes(b.kind) },
-  { label: 'Chromium', test: (b) => b.kind === 'chromium' },
+  { label: 'Stealth', test: (b) => b.kind === 'stealth' },
+  { label: 'Chromium', test: (b) => b.kind !== 'stealth' },
 ];
 
 const hintOf = (b: BrowserEntry) =>
@@ -235,8 +235,8 @@ export const EnginesSection: React.FC = () => {
           const isDefault = b.id === defaultId;
           return (
             <li key={b.id} className="eng-row" data-installed={b.installed}>
-              <span className={`eng-mark ${b.family}`} aria-hidden="true">
-                {b.family === 'chromium' ? 'C' : 'F'}
+              <span className={`eng-mark ${b.family} ${b.kind}`} aria-hidden="true">
+                {markOf(b)}
               </span>
               <div className="eng-main">
                 <div className="eng-title">

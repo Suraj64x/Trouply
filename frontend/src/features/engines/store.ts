@@ -115,6 +115,9 @@ const KIND_LABELS: Record<string, string> = {
 };
 export const kindLabel = (b: BrowserEntry) => KIND_LABELS[b.kind] || 'Chromium';
 
+/** The letter a browser goes by in lists: T(rouply Chromium), like the T on its taskbar icon, A(BS), else C(hromium). */
+export const markOf = (b: Pick<BrowserEntry, 'id' | 'kind'>) => (b.kind === 'stealth' ? 'F' : b.kind === 'abs' ? 'A' : b.id === 'trouply-chromium' ? 'T' : 'C');
+
 export const size = (bytes: number) => (bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`);
 
 /** Whether a fingerprint dump suits the engine (a Firefox dump on a Chromium is a tell). */

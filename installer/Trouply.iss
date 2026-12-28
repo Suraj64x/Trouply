@@ -1,7 +1,7 @@
 ; Trouply per-user installer. Built by scripts/build-installer.ps1, which stages
 ; build\stage first and passes /DAppVersion from package.json:
 ;
-;   ISCC.exe /DAppVersion=1.4.0 installer\Trouply.iss
+;   ISCC.exe /DAppVersion=1.5 installer\Trouply.iss
 ;
 ; Everything shipped comes from build\stage (scripts/stage.ps1). Setup downloads nothing:
 ; profiles run on the Chrome already on the PC, or on Trouply Chromium or ABS, which are
@@ -82,6 +82,7 @@ Source: "{#Stage}\Microsoft.Web.WebView2.WinForms.dll"; DestDir: "{app}"; Flags:
 Source: "{#Stage}\WebView2Loader.dll"; DestDir: "{app}"; Flags: ignoreversion
 ; The panel reads the app version from here.
 Source: "{#Stage}\package.json"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Stage}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Stage}\assets\Trouply.ico"; DestDir: "{app}\assets"; Flags: ignoreversion
 Source: "{#Stage}\backend\package.json"; DestDir: "{app}\backend"; Flags: ignoreversion
 Source: "{#Stage}\backend\src\*"; DestDir: "{app}\backend\src"; Flags: ignoreversion recursesubdirs createallsubdirs

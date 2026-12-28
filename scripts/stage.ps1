@@ -55,7 +55,7 @@ if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
 New-Item -ItemType Directory -Force $stage | Out-Null
 
 # --- app --------------------------------------------------------------------------------
-Copy-Files $root $stage (@("Trouply.exe", "package.json") + $webview2)
+Copy-Files $root $stage (@("Trouply.exe", "package.json", "LICENSE") + $webview2)
 Copy-Files (Join-Path $root "assets") (Join-Path $stage "assets") @("Trouply.ico")
 Copy-Tree (Join-Path $root "frontend\dist") (Join-Path $stage "frontend\dist")
 Copy-Tree (Join-Path $root "backend\src") (Join-Path $stage "backend\src") @("/XD", "__pycache__", "/XF", "*.pyc", "*.tmp")

@@ -1,6 +1,6 @@
 {
   "name": "trouply-backend",
-  "version": "1.4.0",
+  "version": "1.5",
   "private": true,
   "description": "Trouply backend server and session orchestration engine",
   "main": "src/manager.js",

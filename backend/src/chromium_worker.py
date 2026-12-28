@@ -1017,6 +1017,9 @@ class ChromiumWorker:
             f"--force-webrtc-ip-handling-policy={webrtc_policy(bool(self.proxy))}",
             f"--webrtc-ip-handling-policy={webrtc_policy(bool(self.proxy))}",
             "--disable-quic",
+            # A build that isn't Google's own Chrome turns on the experiments of Chromium's developers. Then it had
+            # features, and a TLS hello, that no Chrome of its version has.
+            "--disable-field-trial-config",
             # Occlusion: a page that loads while other windows cover its own (several profiles started at
             # once) would read outerWidth 0, a bot tell, and its timers and scripts would crawl.
             # Sandboxed iframes: with srcdoc, one in a process of its own starts without waiting for us and

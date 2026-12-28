@@ -131,7 +131,7 @@ async function testProxy(p) {
   const start = Date.now();
   let r;
   try {
-    r = await fetchVia({ ...p, scheme: p.scheme || "http" }, "http://ip-api.com/json?fields=status,query,country,countryCode,city,timezone,isp", {
+    r = await fetchVia({ ...p, scheme: p.scheme || "http" }, "http://ip-api.com/json?fields=status,query,country,countryCode,city,timezone,isp,proxy,hosting", {
       timeoutMs: 8000,
     });
   } catch (err) {
@@ -142,7 +142,7 @@ async function testProxy(p) {
   try {
     const g = JSON.parse(r.body);
     if (g.status !== "success") throw new Error();
-    return { ok: true, latency, ip: g.query, country: g.country, countryCode: g.countryCode, city: g.city, timezone: g.timezone, isp: g.isp };
+    return { ok: true, latency, ip: g.query, country: g.country, countryCode: g.countryCode, city: g.city, timezone: g.timezone, isp: g.isp, listed: Boolean(g.proxy || g.hosting) };
   } catch {
     // The proxy answered, so it works; the geo service was rate-limited or odd.
     return { ok: true, latency, ip: null };

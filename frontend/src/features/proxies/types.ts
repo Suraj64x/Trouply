@@ -7,6 +7,8 @@ export interface ProxyCheck {
   countryCode: string | null;
   city: string | null;
   timezone: string | null;
+  /** The exit is on public lists as a proxy, VPN or data centre. Missing on checks from before 1.8. */
+  listed?: boolean;
   latency: number | null;
   at: string;
   error: string | null;

@@ -91,6 +91,7 @@ const PAGE = `async (name) => {
   await t('fonts', async () => { const c = document.createElement('canvas').getContext('2d'); const w = (f) => { c.font = '40px ' + f; return c.measureText('mmmmmmmmmmlli').width; }; const b = w('monospace'); return ['Arial', 'Calibri', 'Cambria', 'Gadugi', 'Bahnschrift', 'Ebrima', 'Javanese Text', 'Leelawadee UI', 'Aptos', 'Meiryo', 'SimSun'].filter((f) => w("'" + f + "', monospace") !== b).join(); });
   await t('position', () => new Promise((r) => navigator.geolocation.getCurrentPosition((p) => r([p.coords.latitude, p.coords.longitude]), (e) => r('denied ' + e.code))));
   await t('webdriver', () => navigator.webdriver);
+  await t('features', () => ('fence' in window) + ' ' + ('globalPrivacyControl' in navigator)); // Chrome 159 without experiments: true false
   for (const [rel, n] of [['dns-prefetch', '1'], ['preconnect', '2']]) { const l = document.createElement('link'); l.rel = rel; l.href = 'https://' + n + '.' + name; document.head.append(l); }
   await t('lookup', () => Promise.all(['3', '4', '5'].map((n) => fetch('https://' + n + '.' + name + '/', { mode: 'no-cors' }).catch(() => {}))).then(() => 'ok'));
   await t('rtc', async () => {
@@ -193,6 +194,7 @@ const TESTS = {
     if (one.refused) return check(`${id}: starts`, false, one.refused);
     check(`${id}: timezone and language are the proxy's`, one.page[4] === EXIT.tz && one.page[5] === 300 && one.page[3][0] === "en-US", one.page);
     check(`${id}: WebRTC gives no address at all`, JSON.stringify(one.rtc) === "[]", one.rtc);
+    check(`${id}: the features of Chrome ${one.page[0].match(/Chrome\/(\d+)/)[1]}, not the experiments of Chromium's developers`, one.features === "true false", one.features);
     check(`${id}: location is denied by default`, /^denied 1/.test(one.position), one.position);
     const [again, bound] = await Promise.all([run({ ...a, geolocation: "spoof" }, { proxy, extra: SCRIPTS }), run(profile("qa-trouply-c", 9303, id, { fingerprint: FPT }), { proxy })]);
     const sockets = stopWatch();

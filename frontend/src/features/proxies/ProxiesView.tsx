@@ -218,6 +218,11 @@ export const ProxiesView: React.FC<{ active: boolean }> = () => {
                               <span className="name mono">
                                 {flag(c.countryCode) && <span aria-hidden="true">{flag(c.countryCode)} </span>}
                                 {c.ip || '—'}
+                                {c.listed && (
+                                  <span className="chip px-listed" title="This address is on public lists as a proxy, VPN or data centre (ip-api.com). Sites may block it or ask for extra checks.">
+                                    Listed
+                                  </span>
+                                )}
                               </span>
                               <span className="sub">{[c.city, c.country].filter(Boolean).join(', ') || '—'}</span>
                             </span>

@@ -234,6 +234,7 @@ async function fingerprintChecks() {
   await sleep(800);
   const s = await h.rpc("eval", { code: `async () => {
     const hi = await navigator.userAgentData.getHighEntropyValues(['platformVersion', 'fullVersionList']);
+    for (let i = 0; i < 80 && !window.__frame; i++) await new Promise((r) => setTimeout(r, 100)); // the other site's frame
     const gl = document.createElement('canvas').getContext('webgl');
     return { ua: navigator.userAgent, brands: navigator.userAgentData.brands, pv: hi.platformVersion, hc: navigator.hardwareConcurrency,
       dm: navigator.deviceMemory, sw: screen.width, sh: screen.height, ah: screen.availHeight, dpr: devicePixelRatio,

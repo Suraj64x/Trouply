@@ -556,6 +556,9 @@ releases. Its patches are not public and it is not signed. Only the browser is u
 
 ### Chromium worker
 
+- `--disable-field-trial-config`: a build that isn't Google's own Chrome turns on the experiments of Chromium's
+  developers. Trouply Chromium 159 then had other features and another TLS hello (JA4) than Chrome 159; with it both
+  are the same (2026-12-28, compared with the installed Chrome). ABS and Chrome don't change.
 - nodriver starts the browser (a free debugging port on 127.0.0.1) and holds the websocket; the
   worker replaces its typed event parsing with raw JSON (`process_event`) and sends raw CDP, so
   a protocol newer than nodriver's snapshot never drops an event. nodriver's

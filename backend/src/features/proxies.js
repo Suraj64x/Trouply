@@ -128,6 +128,7 @@ module.exports = function register(app, deps) {
     countryCode: r.countryCode || null,
     city: r.city || null,
     timezone: r.timezone || null,
+    listed: Boolean(r.listed), // known to ip-api.com as a proxy, VPN or data centre
     latency: Number.isFinite(r.latency) ? r.latency : null,
     at: now(),
     error: r.ok ? null : r.error || "unreachable",

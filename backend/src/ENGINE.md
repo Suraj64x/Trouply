@@ -198,9 +198,10 @@ all take the same per-launch options:
 
 | option | effect |
 | --- | --- |
-| `url` | one start URL for this launch. Precedence: `opts.url` → `record.startUrls[]` → `record.tabs[]` (last session's tabs) → whatever Firefox opens. At most 10 start URLs; they load **after** `ready`, so ops wait for them (§1). |
+| `url` | one start URL for this launch. Precedence: `opts.url` → `record.startUrls[]` → `startPage`. At most 10 start URLs; they load **after** `ready`, so ops wait for them (§1). |
 | `headless` | hide the window. On Windows the engine keeps a real, cloaked Firefox window (coherent fingerprint); only `INVPW_TRUE_HEADLESS=1` in the server's environment gives true headless. `window` ops refuse either way. |
 | `prefs` | object of extra Firefox prefs, applied on top of the engine's fingerprint prefs (`InvisiblePlaywright(extra_prefs=…)`; worker flag `--prefs=<json>`). Yours win on conflict — do not touch fingerprint/proxy/timezone prefs. Note `permissions.default.image=2` does not block `data:` images; `dom.webnotifications.enabled=false` is the test's proof that prefs land. |
+| `startPage` | what opens when nothing above names a page: an address, `"tabs"` (`record.tabs[]`, last session's tabs; also when the option is missing) or `""` (an empty tab). The orchestrator fills it from the app setting of the same name (Google by default). |
 | `blockTrackers` | the tunnel refuses the ad and tracker hosts in `trackers.js` (403). The orchestrator fills it from the app setting of the same name; only profiles with a proxy have a tunnel. |
 | `initScriptsFile` | path to a JSON array of scripts injected on every page (`manager.openSession` fills this from scripts.js; features do not pass it). |
 
@@ -381,7 +382,7 @@ Clears the queue and closes every live profile.
   queued: [id], threadLimit, defaultUrl, activeCount, queuedCount, isFilling
 }
 ```
-`url` is the start URL or `"restore tabs"`. `headless` is a boolean; `exitIp`/`country` may
+`url` is the first page it opened with or `"empty tab"`. `headless` is a boolean; `exitIp`/`country` may
 be `undefined` (§3).
 
 ### Events

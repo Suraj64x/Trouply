@@ -10,6 +10,7 @@ import { contributions as history } from './features/history';
 import { contributions as apidocs } from './features/apidocs';
 import { contributions as importexport } from './features/importexport';
 import { contributions as engines } from './features/engines';
+import { contributions as updates } from './features/updates';
 
 /**
  * How a feature adds to views it does not own. Each feature exports one `contributions`
@@ -65,6 +66,7 @@ const FEATURES: Array<[string, Contributions]> = [
   ['apidocs', apidocs],
   ['importexport', importexport],
   ['engines', engines],
+  ['updates', updates],
 ];
 
 type RenderKind = 'rowMenu' | 'bulkBar' | 'liveActions' | 'createMenu' | 'profilesAbove' | 'statusItems' | 'homeSections';

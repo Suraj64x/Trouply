@@ -59,6 +59,10 @@ export interface AppSettings {
   warmupSets?: Array<{ name: string; urls: string[] }>;
   /** Browser engine for new profiles (Settings → Browsers). */
   defaultBrowser?: string;
+  /** What a profile without start pages opens: an address, 'tabs' (last time's) or '' (an empty tab). */
+  startPage?: string;
+  /** Fetch new versions of Trouply by itself (Settings → Updates). */
+  autoUpdate?: boolean;
   [feature: string]: unknown;
 }
 

@@ -182,7 +182,18 @@ module.exports = function register(app, deps) {
     if (typeof v !== "boolean") throw new Error("blockTrackers must be true or false");
     return v;
   });
-  orchestrator.launchOpts = () => ({ blockTrackers: deps.readApp().blockTrackers });
+
+  // What a profile opens when neither the launch nor the profile itself names a page: an address,
+  // "tabs" (the ones of last time) or "" (an empty tab).
+  appSettings.register("startPage", "https://www.google.com/", (v) => {
+    const s = typeof v === "string" ? v.trim() : null;
+    if (s === null || (s && s !== "tabs" && !deps.isWebUrl(s))) throw new Error('startPage must be an http(s) address, "tabs" or empty');
+    return s;
+  });
+  orchestrator.launchOpts = () => {
+    const { blockTrackers, startPage } = deps.readApp();
+    return { blockTrackers, startPage };
+  };
 
   // One Playwright op on a running profile, for curl/Python/Node callers. The automation door on
   // every engine; Stealth Firefox has no other (its engine lives inside the app's worker).

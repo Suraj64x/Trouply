@@ -81,6 +81,16 @@ async function main() {
   const t1 = await req("/api/app", { method: "PATCH", body: { trafficSaver: true } });
   check("PATCH trafficSaver=true persists", t1.json?.trafficSaver === true && JSON.parse(fs.readFileSync(APP, "utf8")).trafficSaver === true, t1.text.slice(0, 120));
   check("blockTrackers: off by default, only true or false", a0.json?.blockTrackers === false && (await req("/api/app", { method: "PATCH", body: { blockTrackers: 1 } })).code === 400);
+  const setStart = async (startPage) => (await req("/api/app", { method: "PATCH", body: { startPage } })).code;
+  check("startPage: Google by default; an address, \"tabs\" or empty, nothing else",
+    a0.json?.startPage === "https://www.google.com/" && (await setStart("ftp://x")) === 400 && (await setStart(1)) === 400 && (await setStart("tabs")) === 200 &&
+    (await setStart("")) === 200 && (await setStart("https://example.com/")) === 200 && (await req("/api/app")).json.startPage === "https://example.com/" && (await setStart(a0.json.startPage)) === 200);
+  const { startUrlsOf } = require("../src/worker_runner.js");
+  const rec = { startUrls: ["https://own/"], tabs: ["https://github.com/signup"] };
+  check("start pages: the launch's URL, then the profile's own, then the setting",
+    startUrlsOf(rec, { url: "https://now/", startPage: "https://set/" })[0] === "https://now/" && startUrlsOf(rec, { startPage: "https://set/" })[0] === "https://own/" &&
+    startUrlsOf({ tabs: rec.tabs }, { startPage: "https://set/" }).join() === "https://set/" && startUrlsOf({ tabs: rec.tabs }, { startPage: "tabs" }).join() === rec.tabs[0] &&
+    startUrlsOf({ tabs: rec.tabs }, { startPage: "" }).length === 0);
   check("PATCH trafficSaver='yes' is refused", (await req("/api/app", { method: "PATCH", body: { trafficSaver: "yes" } })).code === 400);
 
   const c1 = await req("/api/app", { method: "PATCH", body: { checkPages: [" https://example.com/a ", "https://example.com/a", "http://127.0.0.1:8080/x"] } });

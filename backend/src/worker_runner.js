@@ -289,6 +289,14 @@ function keepSpare() {
   for (const p of pipes(proc)) p.unref();
 }
 
+/** The launch's own URL wins, then the profile's start pages, then the startPage setting ("tabs" or not given: last session's tabs). */
+function startUrlsOf(record, { url, startPage = "tabs" } = {}) {
+  if (url) return [url];
+  if (record.startUrls?.length) return record.startUrls.slice(0, 10);
+  if (startPage === "tabs") return (record.tabs || []).slice(0, 10);
+  return startPage ? [startPage] : [];
+}
+
 function spawnWorker(record, opts, engine, browser, tunnel, geo) {
   return new Promise((resolve, reject) => {
     const pythonExe = findPythonExe();
@@ -305,9 +313,7 @@ function spawnWorker(record, opts, engine, browser, tunnel, geo) {
       `--seed=${seed}`,
     ];
 
-    // A launch-wide URL wins, then the profile's own start pages, then last session's tabs.
-    const startUrls = opts.url ? [opts.url] : record.startUrls?.length ? record.startUrls : record.tabs || [];
-    for (const url of startUrls.slice(0, 10)) args.push(`--url=${url}`);
+    for (const url of startUrlsOf(record, opts)) args.push(`--url=${url}`);
 
     if (opts.headless) args.push("--headless");
     // The engine's own prefs win over a caller's: a script must not reopen a leak.
@@ -548,4 +554,5 @@ module.exports = {
   launchWorker,
   exitGeo,
   ENGINES,
+  startUrlsOf,
 };

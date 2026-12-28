@@ -1,6 +1,7 @@
 import React from 'react';
 import { ChevronsLeft, ChevronsRight, RefreshCw, ScrollText } from 'lucide-react';
 import { Logo } from '../logo';
+import { UpdateButton } from '../features/updates';
 import type { Tab } from '../app-context';
 
 export type { Tab };
@@ -87,6 +88,7 @@ export const Rail: React.FC<{
       <span className="rail-sep" />
       {BOTTOM.map((id, i) => item(id, MAIN.length + i))}
       <span className="rail-gap" />
+      <UpdateButton collapsed={collapsed} />
       {!connected && (
         <span className="rail-off" role="status">
           {collapsed ? <span className="sr-only">Reconnecting</span> : 'Reconnecting…'}

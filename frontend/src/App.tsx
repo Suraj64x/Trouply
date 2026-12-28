@@ -43,7 +43,8 @@ const Panel: React.FC = () => {
   // 'scripts' is what older panels stored for today's Automation section.
   const tab: Tab = storedTab === 'scripts' ? 'automation' : TAB_ORDER.includes(storedTab as Tab) ? (storedTab as Tab) : 'home';
   const [pageSize, setPageSize] = useStored<number>('pageSize', 50);
-  const [launchUrl, setLaunchUrl] = useStored<string>('url', '');
+  // Not kept between runs: a forgotten address would open in every profile from then on.
+  const [launchUrl, setLaunchUrl] = useState('');
   const [dock, setDock] = useStored<'closed' | 'normal' | 'tall'>('dock', 'closed');
   const [theme, setTheme] = useStored<Theme>('theme', 'dark');
   const [storedZoom, setZoom] = useStored<number>('zoom', 1);
@@ -72,7 +73,8 @@ const Panel: React.FC = () => {
 
   const [openId, setOpenId] = useState<string | null>(null);
   const [appSettings, setAppSettings] = useState<AppSettings | null>(null);
-  const [quit, setQuit] = useState(false);
+  /** Set once the app has quit; a string is the version being installed. */
+  const [quit, setQuit] = useState<boolean | string>(false);
   // The drawer reports unsaved edits so switching profile or closing can ask first.
   const drawerDirty = useRef(false);
   const onDrawerDirty = useCallback((d: boolean) => {
@@ -280,7 +282,7 @@ const Panel: React.FC = () => {
         } else if (msg.type === 'quit') {
           // Quit from the tray or another window. The window closes once the server is gone.
           quitting = true;
-          setQuit(true);
+          setQuit(msg.data?.update || true);
         } else if (msg.type === 'pool') {
           setPool(msg.data);
           refreshSessions();
@@ -652,8 +654,12 @@ const Panel: React.FC = () => {
     return (
       <div className="quit-screen" role="status">
         <FaceHuddle mood="calm" />
-        <h1>Trouply has quit</h1>
-        <p className="hint">All browsers were closed and their cookies saved. You can close this window.</p>
+        <h1>{typeof quit === 'string' ? `Updating to Trouply ${quit}` : 'Trouply has quit'}</h1>
+        <p className="hint">
+          {typeof quit === 'string'
+            ? 'Browsers are closing and their cookies are being saved. Trouply opens again by itself in a minute.'
+            : 'All browsers were closed and their cookies saved. You can close this window.'}
+        </p>
       </div>
     );
   }

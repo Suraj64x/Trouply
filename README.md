@@ -21,6 +21,7 @@
 <tr><td nowrap>🌍 <b>Follows the proxy</b></td><td>Timezone, language, location, DNS and WebRTC match the proxy's address.</td></tr>
 <tr><td nowrap>🔒 <b>No proxy, no traffic</b></td><td>If the proxy fails, nothing goes out over your own connection.</td></tr>
 <tr><td nowrap>✅ <b>Checks itself</b></td><td>One click shows whether a profile leaks your real address.</td></tr>
+<tr><td nowrap>🔄 <b>Updates itself</b></td><td>New versions download from this repo, and one click installs them. Your profiles stay.</td></tr>
 <tr><td nowrap>📁 <b>Stays tidy</b></td><td>Folders, tags, notes, templates, bulk actions, and a trash you can restore from.</td></tr>
 </table>
 
@@ -85,6 +86,14 @@ Prefer your own code? Playwright, Selenium and Node.js can [connect to a running
 <br>
 
 On your PC, in the `data` folder where Trouply is installed. Browsers you download go to `%LOCALAPPDATA%\Trouply`.
+
+</details>
+
+<details>
+<summary><b>How do I update?</b></summary>
+<br>
+
+Click **Update** in the sidebar when it shows up, or look in **Settings → Updates**. Versions before 1.6 can't do that yet: run the new setup once, your profiles stay.
 
 </details>
 

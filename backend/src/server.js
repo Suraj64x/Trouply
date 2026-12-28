@@ -593,13 +593,13 @@ app.patch("/api/app", (req, res) => {
 // Closes every browser (cookies are saved as each one closes), then exits. The tray
 // launcher sees the server exit and quits with it.
 let quitting = false;
-app.post("/api/app/quit", (req, res) => {
-  res.json({ ok: true });
+/** `info.update`: the version that gets installed now, for the panel's last screen. */
+function quit(info = {}) {
   if (quitting) return;
   quitting = true;
   orchestrator.log("warn", "SESSION", "Quitting Trouply — closing all browsers");
   // Tell open panels first, so the dashboard window closes too (e.g. on a tray Quit).
-  broadcast("quit", {});
+  broadcast("quit", info);
   setImmediate(async () => {
     try {
       await orchestrator.stopAll();
@@ -608,6 +608,10 @@ app.post("/api/app/quit", (req, res) => {
     }
     setTimeout(() => process.exit(0), 300);
   });
+}
+app.post("/api/app/quit", (req, res) => {
+  res.json({ ok: true });
+  quit();
 });
 
 // ---------------- Bulk actions ----------------
@@ -863,10 +867,11 @@ const deps = {
   ROOT,
   DATA_DIR,
   PORT,
+  quit,
   log: (level, category, message, sessionId) => orchestrator.log(level, category, message, sessionId),
 };
 
-const FEATURES = ["engine", "browsers", "home", "proxies", "organize", "templates", "automation", "windows", "history", "apidocs", "importexport"];
+const FEATURES = ["engine", "browsers", "home", "proxies", "organize", "templates", "automation", "windows", "history", "apidocs", "importexport", "updates"];
 for (const name of FEATURES) {
   try {
     require(`./features/${name}`)(app, deps);

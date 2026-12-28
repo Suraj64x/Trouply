@@ -209,8 +209,61 @@ const Switch: React.FC<{ label: string; hint: string; name: 'trafficSaver' | 'bl
   );
 };
 
+const GOOGLE = 'https://www.google.com/';
+
+/** What profiles without start pages of their own open: a page, the tabs of last time, or nothing. */
+const StartPage: React.FC = () => {
+  const { app, changeApp } = useApp();
+  const { toast } = useUI();
+  const [draft, setDraft] = useState<string | null>(null);
+  const saved = app?.startPage ?? GOOGLE;
+  const isPage = saved !== 'tabs' && saved !== '';
+  const save = (e: React.FormEvent) => {
+    e.preventDefault();
+    let u = (draft ?? '').trim() || GOOGLE;
+    if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(u)) u = `https://${u}`;
+    if (!/^https?:\/\/\S+$/i.test(u)) return toast('error', 'Enter a web address');
+    setDraft(null);
+    changeApp({ startPage: u });
+  };
+  const pick = (value: string) => {
+    setDraft(null);
+    changeApp({ startPage: value });
+  };
+  return (
+    <div className="setting api-start">
+      <div>
+        <div className="row-label">When a profile starts, open</div>
+        <div className="hint">Start pages set in the profile itself come first.</div>
+      </div>
+      {isPage && (
+        <form className="api-start-form" onSubmit={save}>
+          <input className="input mono" value={draft ?? saved} onChange={(e) => setDraft(e.target.value)} aria-label="Start page address" spellCheck={false} />
+          {draft !== null && draft.trim() !== saved && (
+            <button className="btn primary" type="submit">
+              Save
+            </button>
+          )}
+        </form>
+      )}
+      <div className="seg" role="group" aria-label="When a profile starts, open">
+        <button aria-pressed={isPage} disabled={!app} onClick={() => !isPage && pick(GOOGLE)}>
+          Page
+        </button>
+        <button aria-pressed={saved === 'tabs'} disabled={!app} onClick={() => pick('tabs')}>
+          Last tabs
+        </button>
+        <button aria-pressed={saved === ''} disabled={!app} onClick={() => pick('')}>
+          Empty tab
+        </button>
+      </div>
+    </div>
+  );
+};
+
 const BrowserSection: React.FC = () => (
   <>
+    <StartPage />
     <Switch
       label="Traffic saver"
       hint="Blocks images and autoplay on hidden and automated runs; normal launches are unaffected, because blocked images are themselves a signal."

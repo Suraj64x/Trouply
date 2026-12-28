@@ -272,7 +272,7 @@ const LiveRow: React.FC<{ live: PoolStatus['live'][number]; session?: SessionRec
           <span className="name" title={live.id}>
             {live.id}
           </span>
-          {/* The pool's URL is the start page or "restore tabs"; the worker's own tab list is not streamed. */}
+          {/* The page it started with; the worker's own tab list is not streamed. */}
           <span className="sub mono" title={live.url}>
             {live.url}
           </span>

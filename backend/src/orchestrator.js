@@ -7,6 +7,7 @@ const {
   getSession,
   saveSessionPatch,
 } = require("./manager");
+const { startUrlsOf } = require("./worker_runner");
 
 class Orchestrator extends EventEmitter {
   constructor() {
@@ -230,7 +231,8 @@ class Orchestrator extends EventEmitter {
       while (taken.has(slot)) slot++;
       this.slots.set(name, slot);
       const cancelled = () => this.cancelled.has(name);
-      const handle = await openSession(name, { ...this.launchOpts?.(), url, headless: queued.headless, prefs: queued.prefs, slot, cancelled });
+      const launchOpts = { ...this.launchOpts?.(), url };
+      const handle = await openSession(name, { ...launchOpts, headless: queued.headless, prefs: queued.prefs, slot, cancelled });
 
       this.watchHandle(handle, url);
       if (cancelled()) return void (await handle.close());
@@ -244,7 +246,7 @@ class Orchestrator extends EventEmitter {
         id: name,
         handle,
         startedAt: handle.startedAt,
-        url: url || "restore tabs",
+        url: startUrlsOf(rec || {}, launchOpts)[0] || "empty tab",
         headless: Boolean(handle.headless),
         exitIp: handle.exitIp,
         country: handle.country,

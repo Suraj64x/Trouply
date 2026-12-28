@@ -98,3 +98,9 @@
 .lk-pass { color: var(--go-txt); }
 .lk-fail { color: var(--danger); }
 .lk-warn { color: var(--warn); }
+
+/* Settings → Browser: the start page */
+.api-start { flex-wrap: wrap; }
+.api-start > :first-child { flex: 1 1 220px; }
+.api-start-form { display: flex; gap: 8px; flex: 0 1 380px; min-width: 0; }
+.api-start-form .input { flex: 1; min-width: 0; }

@@ -206,4 +206,4 @@ function remove(id) {
   fs.rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }
 
-module.exports = { CATALOG, exeOf, enginesDir, install, cancel, remove, progress };
+module.exports = { CATALOG, exeOf, enginesDir, install, cancel, remove, progress, download, sha256 };

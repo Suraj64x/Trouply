@@ -1,7 +1,7 @@
 ; Trouply per-user installer. Built by scripts/build-installer.ps1, which stages
 ; build\stage first and passes /DAppVersion from package.json:
 ;
-;   ISCC.exe /DAppVersion=1.5 installer\Trouply.iss
+;   ISCC.exe /DAppVersion=1.6 installer\Trouply.iss
 ;
 ; Everything shipped comes from build\stage (scripts/stage.ps1). Setup downloads nothing:
 ; profiles run on the Chrome already on the PC, or on Trouply Chromium or ABS, which are
@@ -16,6 +16,7 @@
 #define AppName "Trouply"
 #define AppExe "Trouply.exe"
 #define Stage "..\build\stage"
+#define Mutexes "Local\Trouply.SingleInstance,Local\SessionManagerPro.SingleInstance"
 #define VCRedistUrl "https://aka.ms/vs/17/release/vc_redist.x64.exe"
 
 [Setup]
@@ -44,7 +45,7 @@ SetupIconFile=..\assets\Trouply.ico
 UninstallDisplayIcon={app}\{#AppExe}
 UninstallDisplayName={#AppName}
 ; The launcher holds this mutex while it runs; Setup asks to close it first.
-AppMutex=Local\Trouply.SingleInstance,Local\SessionManagerPro.SingleInstance
+AppMutex={#Mutexes}
 CloseApplications=yes
 Compression=lzma2/max
 SolidCompression=yes
@@ -105,8 +106,12 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\{#AppExe}"; Tasks: desktopico
 [Run]
 Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
 
+; The app's own updater (backend\src\features\updates.js) runs Setup silently and expects the app back.
+Filename: "{app}\{#AppExe}"; Flags: nowait; Check: IsUpdate
+
 [UninstallDelete]
 ; Written at run time, so the uninstaller does not know them otherwise.
+Type: filesandordirs; Name: "{localappdata}\Trouply\updates"
 Type: filesandordirs; Name: "{app}\backend\src\__pycache__"
 Type: filesandordirs; Name: "{localappdata}\Trouply\edge_profile"
 Type: filesandordirs; Name: "{localappdata}\Trouply\webview2"
@@ -126,11 +131,27 @@ begin
             (RegQueryDWordValue(HKLM32, VCKey, 'Installed', Installed) and (Installed = 1));
 end;
 
+function IsUpdate: Boolean;
+begin
+  Result := ExpandConstant('{param:UPDATE|0}') = '1';
+end;
+
 function InitializeSetup: Boolean;
 var
-  ErrorCode: Integer;
+  ErrorCode, I: Integer;
 begin
   Result := True;
+  if IsUpdate then
+  begin
+    { The app started us and is closing its browsers, which takes a while with many of them.
+      After two minutes Setup asks to close it, as it always does. }
+    for I := 1 to 600 do
+    begin
+      if not CheckForMutexes('{#Mutexes}') then Break;
+      Sleep(200);
+    end;
+    Exit;
+  end;
   if VCRuntimeInstalled then Exit;
   Log('Visual C++ 2015-2022 x64 runtime not found');
   { Warn and carry on: the app installs fine, only starting a profile may need the runtime. }

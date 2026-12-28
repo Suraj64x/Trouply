@@ -20,6 +20,7 @@ the rest of the panel keeps working.
 | `testProxy(p)` | the exit-IP probe used by `/api/proxies/test`: `{ ok, latency, ip, country, countryCode, city, timezone, isp, error }`. |
 | `isWebUrl(u)`, `cleanTags(tags)` | the validators the session routes use. |
 | `ROOT`, `DATA_DIR`, `PORT` | install root, `data/`, and the port. |
+| `quit({ update }?)` | closes every browser (cookies are saved), then ends the app. |
 | `log(level, category, message, sessionId?)` | writes to the event log (`info` \| `success` \| `warn` \| `error`). |
 
 ## Rules

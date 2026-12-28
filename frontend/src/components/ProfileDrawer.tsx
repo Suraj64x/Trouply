@@ -341,7 +341,7 @@ export const ProfileDrawer: React.FC<{
               id="d-pages"
               className="input mono"
               rows={2}
-              placeholder="One URL per line. Empty = reopen last tabs."
+              placeholder="One URL per line. Empty = the start page from Settings."
               value={pages}
               onChange={(e) => setPages(e.target.value)}
             />

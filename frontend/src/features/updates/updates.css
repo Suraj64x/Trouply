@@ -1,0 +1,9 @@
+/* The sidebar's update button and Settings → Updates. Loads after index.css. */
+.upd-btn { flex: none; margin-bottom: 8px; background: var(--go-soft); color: var(--go-txt); font-weight: 700; }
+.upd-btn:hover { background: var(--go); color: var(--go-ink); }
+.upd-progress { flex: none; display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--txt-2); font-variant-numeric: tabular-nums; }
+.upd-progress progress { width: 110px; height: 6px; accent-color: var(--go); }
+.upd-news { display: flex; flex-direction: column; gap: 8px; font-size: 14px; color: var(--txt-2); line-height: 1.45; }
+.upd-news ul { display: flex; flex-direction: column; gap: 6px; margin: 0; padding-left: 18px; }
+.upd-news b { color: var(--txt); }
+.upd-news a { align-self: flex-start; color: var(--txt); }

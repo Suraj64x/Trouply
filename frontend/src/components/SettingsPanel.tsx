@@ -8,7 +8,7 @@ import { ShortcutList } from './ShortcutHelper';
 import { listSlot } from '../contributions';
 
 /** The order the sections read best in. One that is missing here still works. */
-const SECTION_ORDER = ['engine', 'browsers', 'statuses', 'folders', 'templates', 'warmup-sets', 'browser', 'check-pages'];
+const SECTION_ORDER = ['updates', 'engine', 'browsers', 'statuses', 'folders', 'templates', 'warmup-sets', 'browser', 'check-pages'];
 const rank = (id: string) => {
   const i = SECTION_ORDER.indexOf(id);
   return i < 0 ? SECTION_ORDER.length : i;

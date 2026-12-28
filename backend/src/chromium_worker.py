@@ -251,7 +251,6 @@ class Tab:
 
 
 class ChromiumWorker:
-    first_tab_wait = 15  # seconds for the tab a hidden browser opens by itself
     quit_grace = 7  # seconds more to quit by itself before it is ended (worker_runner.js ends us 15 s after "close")
 
     def __init__(self, args: argparse.Namespace):
@@ -523,7 +522,12 @@ class ChromiumWorker:
         if tab is None:
             fut = self.target_waiters.setdefault(target, asyncio.get_running_loop().create_future())
             tab = await asyncio.wait_for(fut, 15)
-        await tab.ready
+        if not (await asyncio.wait([tab.ready], timeout=10))[0]:
+            # A browser's first tab now and then never answers (1 start in 50 with four at once), and the start
+            # hung until its 90 s were over. The next tab does.
+            new = await self.create_tab(url, timeout, background)
+            await self.close_tab(tab)
+            return new
         if url:
             await self.navigate(tab, url, "domcontentloaded", timeout)
         if not background:
@@ -1015,7 +1019,9 @@ class ChromiumWorker:
             "--disable-quic",
             # Occlusion: a page that loads while other windows cover its own (several profiles started at
             # once) would read outerWidth 0, a bot tell, and its timers and scripts would crawl.
-            "--disable-features=Translate,Prerender2,CalculateNativeWinOcclusion",
+            # Sandboxed iframes: with srcdoc, one in a process of its own starts without waiting for us and
+            # showed this PC's real card, cores, memory and time zone. In its page's process it is covered.
+            "--disable-features=Translate,Prerender2,CalculateNativeWinOcclusion,IsolateSandboxedIframes",
         ]
         if self.proxy:
             if self.proxy["scheme"].startswith("socks") and self.proxy["username"]:
@@ -1048,8 +1054,9 @@ class ChromiumWorker:
         if self.abs:
             args.append(f"--fingerprint-config={self.profile_dir / ABS_FILE}")
         # Never the new-tab page, which loads remote content before we attach. A window the browser opens by
-        # itself shows a warning bar about --host-resolver-rules, so run() opens the first one.
-        args.append("about:blank" if self.headless else "--no-startup-window")
+        # itself shows a warning bar about --host-resolver-rules, so run() opens the first one, which create_tab()
+        # replaces when it does not answer.
+        args.append("--no-startup-window")
         return args
 
     async def start_browser(self):
@@ -1098,9 +1105,6 @@ class ChromiumWorker:
                            filter=[{"type": t, "exclude": False} for t in ("page", "shared_worker", "service_worker")])
             if init_scripts:
                 emit("init_scripts", count=len(init_scripts))
-            end = loop.time() + (self.first_tab_wait if self.headless else 0)
-            while not self.open_tabs() and loop.time() < end:
-                await asyncio.sleep(0.05)
             if not self.open_tabs():
                 await self.create_tab()
             await asyncio.gather(*(t.ready for t in self.open_tabs()))

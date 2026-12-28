@@ -574,11 +574,13 @@ releases. Its patches are not public and it is not signed. Only the browser is u
   go to sleep stays awake.
 - Flags: `--no-first-run --no-default-browser-check --disable-quic
   --force-webrtc-ip-handling-policy=<policy> --webrtc-ip-handling-policy=<policy>` (§2, the tunnel)
-  `--disable-features=Translate,Prerender2,CalculateNativeWinOcclusion` (a page that loads while other
-  windows cover its own would read `outerWidth` 0)
-  and, hidden, `about:blank` as the first page (the new-tab page would fetch remote content before the
-  worker attaches). With a window it is `--no-startup-window` and the worker opens the first tab: Chrome and ABS
-  put a warning bar about `--host-resolver-rules` into a window they open by themselves. Behind a proxy: `--proxy-server=http://127.0.0.1:<tunnel port>` and
+  `--disable-features=Translate,Prerender2,CalculateNativeWinOcclusion,IsolateSandboxedIframes` (a page
+  that loads while other windows cover its own would read `outerWidth` 0; a sandboxed `srcdoc` iframe in a
+  process of its own does not start paused and showed this PC's real card, cores, memory and time zone)
+  and `--no-startup-window`: the worker opens the first tab. The browser's own would be the new-tab page,
+  which fetches remote content before the worker attaches; Chrome and ABS put a warning bar about
+  `--host-resolver-rules` into it. A tab that does not answer within 10 s (now and then the first one, when
+  several profiles start at once) is replaced by a new one. Behind a proxy: `--proxy-server=http://127.0.0.1:<tunnel port>` and
   `--host-resolver-rules="MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost"`, so no
   name is ever resolved locally, IPv4 or IPv6 (the tunnel hands every name to the upstream).
   `Default/Preferences` gets the same WebRTC policy and `intl.accept_languages`, and at a profile's first start

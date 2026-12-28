@@ -100,12 +100,15 @@ async function download(b, part, job, tell) {
   }
 }
 
-/** Windows' own tar.exe reads .zip and .tar.xz. */
-const unpack = (zip, dir) =>
+/** A .zip with Windows' own tar.exe, a .tar.xz with our Python: the tar.exe of older Windows can't read xz. */
+const unpack = (b, file, dir) =>
   new Promise((resolve, reject) => {
-    const tar = path.join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe");
-    execFile(tar, ["-xf", zip, "-C", dir], { windowsHide: true, timeout: 10 * 60_000 }, (err, _out, stderr) =>
-      err ? reject(new Error(`could not unpack: ${String(stderr || err.message).trim().slice(0, 200)}`)) : resolve()
+    const [exe, args] = b.url.endsWith(".tar.xz")
+      ? [require("./worker_runner").findPythonExe(), ["-I", "-c", "import sys, tarfile; tarfile.open(sys.argv[1]).extractall(sys.argv[2], filter='data')", file, dir]]
+      : [path.join(process.env.SystemRoot || "C:\\Windows", "System32", "tar.exe"), ["-xf", file, "-C", dir]];
+    if (!exe) return reject(new Error("could not unpack: the Python runtime is missing (reinstall Trouply)"));
+    execFile(exe, args, { windowsHide: true, timeout: 10 * 60_000 }, (err, _out, stderr) =>
+      err ? reject(new Error(`could not unpack: ${String(stderr || err.message).trim().slice(-200)}`)) : resolve()
     );
   });
 
@@ -155,7 +158,7 @@ async function install(id, onProgress = () => {}) {
     tell();
     fs.rmSync(fresh, { recursive: true, force: true });
     fs.mkdirSync(fresh);
-    await unpack(part, fresh);
+    await unpack(b, part, fresh);
     if (!fs.existsSync(path.join(fresh, b.exe))) throw new Error(`${b.exe} is not in the download`);
     const dir = dirOf(b);
     fs.rmSync(dir, { recursive: true, force: true });

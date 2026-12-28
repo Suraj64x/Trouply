@@ -252,6 +252,16 @@ async function fingerprintChecks() {
   check("fp: patched functions still look native", s.glStr === null || (s.glStr === "function getParameter() { [native code] }" && s.tsStr === "function toString() { [native code] }" && s.dmGetter === "function get deviceMemory() { [native code] }"), `${s.glStr} | ${s.dmGetter}`);
   check("fp: wrong receiver still throws Illegal invocation", s.illegal === "TypeError", s.illegal);
   check("fp: a cross-site iframe (own process) gets the same patches", s.frame && s.frame.hc === 6 && (s.frame.r === null || s.frame.r === fingerprint.webgl.renderer), JSON.stringify(s.frame));
+  const boxed = await h.rpc("eval", { code: `async () => {
+    const js = "const g = document.createElement('canvas').getContext('webgl'); parent.postMessage([navigator.hardwareConcurrency, navigator.deviceMemory, g && g.getParameter(0x9246)].join(), '*')";
+    const f = document.createElement('iframe');
+    f.sandbox = 'allow-scripts';
+    f.srcdoc = '<script>' + js + '<' + '/script>';
+    const told = new Promise((r) => { addEventListener('message', (e) => e.source === f.contentWindow && r(e.data)); setTimeout(() => r('no answer'), 5000); });
+    document.body.append(f);
+    return told;
+  }` });
+  check("fp: a sandboxed srcdoc iframe shows the profile's cores, memory and card, not this PC's", [`6,4,${fingerprint.webgl.renderer}`, "6,4,"].includes(boxed), boxed);
   const [page, worker] = await h.rpc("eval", { code: `async () => {
     const card = async () => { const g = new OffscreenCanvas(1, 1).getContext('webgl'); const a = await navigator.gpu?.requestAdapter();
       return JSON.stringify([navigator.hardwareConcurrency, navigator.deviceMemory, navigator.userAgent, g && g.getParameter(0x9246), a && a.info.vendor, a && a.info.architecture]); };

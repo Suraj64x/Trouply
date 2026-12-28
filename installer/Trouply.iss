@@ -1,7 +1,7 @@
 ; Trouply per-user installer. Built by scripts/build-installer.ps1, which stages
 ; build\stage first and passes /DAppVersion from package.json:
 ;
-;   ISCC.exe /DAppVersion=1.6 installer\Trouply.iss
+;   ISCC.exe /DAppVersion=1.7 installer\Trouply.iss
 ;
 ; Everything shipped comes from build\stage (scripts/stage.ps1). Setup downloads nothing:
 ; profiles run on the Chrome already on the PC, or on Trouply Chromium or ABS, which are

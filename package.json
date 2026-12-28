@@ -1,6 +1,6 @@
 {
   "name": "trouply",
-  "version": "1.5",
+  "version": "1.6",
   "private": true,
   "license": "AGPL-3.0-only",
   "description": "Per-session profiles with sticky proxy + invisible_playwright stealth engine",
